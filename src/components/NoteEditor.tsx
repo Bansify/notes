@@ -272,7 +272,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   const tagColorCycle: NoteColor[] = ['purple', 'blue', 'mint', 'peach', 'rose', 'cyan'];
 
   return (
-    <div className="flex flex-col h-full min-h-[820px] bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface relative overflow-hidden rounded-[28px] border border-light-outline-variant/40 dark:border-dark-outline-variant/40">
+    <div className="flex flex-col h-full min-h-0 bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface relative overflow-hidden lg:rounded-[28px] border border-light-outline-variant/40 dark:border-dark-outline-variant/40">
       {/* Subtle Top Atmospheric Wash */}
       <div className="relative bg-gradient-to-b from-light-surface-container-high via-light-surface-container-low to-light-surface dark:from-dark-surface-container-high dark:via-dark-surface-container-low dark:to-dark-surface pb-4">
         {/* Top-Right Scalloped Watermark */}

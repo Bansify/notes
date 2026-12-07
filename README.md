@@ -2,7 +2,7 @@
 
 An expressive, tactile pastel Bento notes workspace for capturing thoughts, interactive checklists, technical specs and voice notes.
 
-Part of the Bansify ecosystem (Browser, Mail, Drive, Files, Store) — same calm canvas, Space Grotesk headings and tactile transitions, so switching between apps feels seamless. Notes mirrors Bansify Mail and Bansify Browser end to end: **one Bansify Account unlocks Mail, Browser and Notes with the same sign-in**, and notes sync across every device.
+Part of the Bansify ecosystem (Browser, Mail, Drive, Files, Store) — same calm canvas, Plus Jakarta Sans + Inter typography (as in Bansify Browser) and tactile transitions, so switching between apps feels seamless. Notes mirrors Bansify Mail and Bansify Browser end to end: **one Bansify Account unlocks Mail, Browser and Notes with the same sign-in**, and notes sync across every device.
 
 ## Status
 
