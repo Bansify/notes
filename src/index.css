@@ -82,11 +82,11 @@
   --color-dark-outline: #918E9E;
   --color-dark-outline-variant: #464452;
 
-  --font-display: "Space Grotesk", sans-serif;
-  --font-headline: "Space Grotesk", sans-serif;
-  --font-title: "Space Grotesk", sans-serif;
-  --font-body: "Instrument Sans", sans-serif;
-  --font-label: "Instrument Sans", sans-serif;
+  --font-display: "Plus Jakarta Sans", sans-serif;
+  --font-headline: "Plus Jakarta Sans", sans-serif;
+  --font-title: "Plus Jakarta Sans", sans-serif;
+  --font-body: "Inter", sans-serif;
+  --font-label: "Inter", sans-serif;
   --font-mono: "Source Code Pro", monospace;
 }
 

@@ -56,6 +56,16 @@ const STORAGE_KEY = 'bansify_notes_vault_v1';
 const THEME_STORAGE_KEY = 'bansify_notes_theme_v1';
 const PUSH_DEBOUNCE_MS = 1200;
 
+/** Desktop app rail (xl+), same idea as the Bansify Browser / Mail app dock. */
+const BANSIFY_APPS = [
+  { id: 'browser', label: 'Bansify Browser', href: 'https://browser.bansify.com', icon: 'language' },
+  { id: 'mail', label: 'Bansify Mail', href: 'https://mail.bansify.com', icon: 'mail' },
+  { id: 'drive', label: 'Bansify Drive', href: 'https://drive.bansify.com', icon: 'hard_drive_2' },
+  { id: 'notes', label: 'Bansify Notes', href: '/', icon: 'edit_note' },
+  { id: 'store', label: 'Bansify Store', href: 'https://store.bansify.com', icon: 'storefront' },
+  { id: 'accounts', label: 'Bansify Account', href: 'https://accounts.bansify.com', icon: 'account_circle' },
+];
+
 /** Maps the Worker's session identity onto the avatar/account shape. */
 function toAccountUser(session: SessionInfo): AccountUser {
   return {
@@ -105,6 +115,7 @@ export default function App() {
   const [isMobileEditorOpen, setIsMobileEditorOpen] = useState<boolean>(false);
   const [activeFilter, setActiveFilter] = useState<FilterTab>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const searchInputRef = React.useRef<HTMLInputElement>(null);
   const [isGridView, setIsGridView] = useState<boolean>(true);
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState<boolean>(false);
   const [isAccountModalOpen, setIsAccountModalOpen] = useState<boolean>(false);
@@ -737,13 +748,14 @@ export default function App() {
   ];
 
   return (
-    <div className="min-h-screen w-full bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface font-body antialiased selection:bg-dark-primary selection:text-dark-on-primary transition-colors duration-200">
-      {/* Main Responsive Workspace Container */}
-      <div className="max-w-7xl mx-auto min-h-screen flex flex-col lg:grid lg:grid-cols-12 lg:gap-6 lg:px-6 lg:py-5 relative">
+    <div className="h-[100dvh] w-full bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface font-body antialiased selection:bg-dark-primary selection:text-dark-on-primary transition-colors duration-200 overflow-hidden flex flex-col">
+      {/* Full-viewport app shell (Bansify Browser style): feed + editor + Bansify apps dock */}
+      <div className="mx-auto w-full max-w-[1760px] h-full flex items-stretch relative">
+        <div className="flex-1 min-w-0 h-full flex flex-col lg:grid lg:grid-cols-12 lg:gap-4 xl:gap-6 lg:p-4 lg:px-5 xl:px-6">
         {/* LEFT COLUMN: All Notes Bento Feed (Full width on mobile when editor closed, 5 cols on desktop) */}
         <div
-          className={`lg:col-span-5 xl:col-span-5 flex flex-col bg-light-surface dark:bg-dark-surface relative overflow-hidden lg:rounded-[28px] lg:border lg:border-light-outline-variant/40 lg:dark:border-dark-outline-variant/40 ${
-            isMobileEditorOpen ? 'hidden lg:flex' : 'flex min-h-screen lg:min-h-[840px]'
+          className={`lg:col-span-5 xl:col-span-4 2xl:col-span-4 flex flex-col bg-light-surface dark:bg-dark-surface relative overflow-hidden h-full min-h-0 lg:rounded-[28px] lg:border lg:border-light-outline-variant/40 lg:dark:border-dark-outline-variant/40 ${
+            isMobileEditorOpen ? 'hidden lg:flex' : 'flex'
           }`}
         >
           {/* Top-Right Subtle Scalloped Watermark */}
@@ -857,6 +869,7 @@ export default function App() {
                 </span>
               </span>
               <input
+                ref={searchInputRef}
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -1041,7 +1054,7 @@ export default function App() {
           </main>
 
           {/* Floating Quick Create Dock */}
-          <div className="sticky lg:absolute bottom-4 right-4 z-20 ml-auto pr-4 lg:pr-0 flex items-center gap-2">
+          <div className="hidden lg:flex absolute bottom-4 right-4 z-20 items-center gap-2">
             <button
               type="button"
               onClick={() => handleCreateNote(true)}
@@ -1071,8 +1084,8 @@ export default function App() {
 
         {/* RIGHT COLUMN: Contextual Note Editor Canvas (Full screen on mobile when open, 7 cols on desktop) */}
         <div
-          className={`lg:col-span-7 xl:col-span-7 ${
-            isMobileEditorOpen ? 'flex flex-col min-h-screen lg:min-h-0' : 'hidden lg:flex lg:flex-col'
+          className={`lg:col-span-7 xl:col-span-8 flex-col h-full min-h-0 ${
+            isMobileEditorOpen ? 'flex' : 'hidden lg:flex'
           }`}
         >
           {selectedNote ? (
@@ -1086,7 +1099,7 @@ export default function App() {
               onShowToast={showToast}
             />
           ) : (
-            <div className="h-full min-h-[820px] rounded-[28px] bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/40 dark:border-dark-outline-variant/40 flex flex-col items-center justify-center p-8 text-center gap-3">
+            <div className="h-full min-h-0 rounded-[28px] bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/40 dark:border-dark-outline-variant/40 flex flex-col items-center justify-center p-8 text-center gap-3">
               <div className="relative w-14 h-14 flex items-center justify-center">
                 <ScallopedBadge className="absolute inset-0 w-full h-full text-card-peach" />
                 <span className="material-symbols-outlined icon-lg text-on-card-peach relative z-10">
@@ -1102,7 +1115,123 @@ export default function App() {
             </div>
           )}
         </div>
+        </div>
+
+        {/* Bansify apps dock — desktop rail, same idea as Bansify Browser / Mail */}
+        <aside
+          className="hidden xl:flex w-16 shrink-0 flex-col items-center border-l border-light-outline-variant/40 dark:border-dark-outline-variant/40 bg-light-surface-container-low dark:bg-dark-surface-container-low"
+          aria-label="Bansify apps"
+        >
+          <div className="h-14 w-full shrink-0 flex items-center justify-center border-b border-light-outline-variant/40 dark:border-dark-outline-variant/40">
+            <button
+              type="button"
+              onClick={() => void handleOpenAccount()}
+              aria-label="Bansify Account"
+              title="Bansify Account"
+              className="relative inline-flex items-center justify-center w-10 h-10 hover:opacity-90 transition-opacity cursor-pointer"
+            >
+              <ScallopedBadge className="absolute inset-0 w-full h-full text-light-surface-container dark:text-dark-surface-container" />
+              {account?.picture ? (
+                <img src={account.picture} alt="" className="relative z-10 w-7 h-7 rounded-full object-cover" referrerPolicy="no-referrer" />
+              ) : (
+                <span className="relative z-10 w-7 h-7 rounded-full bg-dark-primary-container text-dark-on-primary-container flex items-center justify-center">
+                  <span className="font-label text-[10px] font-semibold">{accountInitials(account?.name || account?.username)}</span>
+                </span>
+              )}
+            </button>
+          </div>
+          <nav className="flex flex-1 flex-col items-center gap-1.5 py-3" aria-label="Bansify apps">
+            {BANSIFY_APPS.map((app) => (
+              <React.Fragment key={app.id}>
+                <a
+                  href={app.href}
+                  target={app.id === 'notes' ? undefined : '_blank'}
+                  rel={app.id === 'notes' ? undefined : 'noopener noreferrer'}
+                  aria-label={app.label}
+                  title={app.label}
+                  aria-current={app.id === 'notes' ? 'page' : undefined}
+                  className={`relative flex items-center justify-center w-11 h-11 rounded-2xl transition-colors cursor-pointer ${
+                    app.id === 'notes'
+                      ? 'bg-[#4B46C8] text-white shadow-lg'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
+                  }`}
+                >
+                  <span
+                    className="material-symbols-outlined text-[22px]"
+                    style={app.id === 'notes' ? { fontVariationSettings: '"FILL" 1, "wght" 500, "GRAD" 0, "opsz" 24' } : undefined}
+                    aria-hidden="true"
+                  >
+                    {app.icon}
+                  </span>
+                </a>
+                <div className="w-5 h-px bg-light-outline-variant/50 dark:bg-dark-outline-variant/50" aria-hidden="true" />
+              </React.Fragment>
+            ))}
+          </nav>
+        </aside>
       </div>
+
+      {/* Mobile quick dock (<lg) — Bansify Browser style bottom bar */}
+      {!isMobileEditorOpen && (
+        <nav
+          aria-label="Quick actions"
+          className="lg:hidden fixed inset-x-0 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 flex justify-center px-4 pointer-events-none"
+        >
+          <div className="pointer-events-auto flex items-center justify-between gap-1 w-full max-w-md h-16 px-2 rounded-[28px] border border-light-outline-variant/50 dark:border-dark-outline-variant/60 bg-light-surface-container dark:bg-dark-surface-container shadow-2xl">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveFilter('All');
+                setSearchQuery('');
+                setIsMobileEditorOpen(false);
+              }}
+              aria-label="All notes"
+              aria-current={activeFilter === 'All' && !searchQuery ? 'page' : undefined}
+              className={`flex-1 h-12 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+                activeFilter === 'All' && !searchQuery
+                  ? 'text-on-card-mint'
+                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+              }`}
+            >
+              <span className={`material-symbols-outlined text-[22px] ${activeFilter === 'All' && !searchQuery ? 'text-on-card-mint' : ''}`} aria-hidden="true">grid_view</span>
+              <span className="font-label text-[10px] leading-none font-semibold">Notes</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => searchInputRef.current?.focus()}
+              aria-label="Search notes"
+              className="flex-1 h-12 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-light-on-surface-variant dark:text-dark-on-surface-variant transition-colors cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[22px]" aria-hidden="true">search</span>
+              <span className="font-label text-[10px] leading-none font-semibold">Search</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleCreateNote(false)}
+              aria-label="New note"
+              className="flex-1 h-12 rounded-2xl flex flex-col items-center justify-center gap-0.5 cursor-pointer"
+            >
+              <span className="w-9 h-9 rounded-full bg-card-mint text-on-card-mint flex items-center justify-center shadow">
+                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">add</span>
+              </span>
+              <span className="font-label text-[10px] leading-none font-semibold text-light-on-surface-variant dark:text-dark-on-surface-variant">New</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleOpenAccount()}
+              aria-label="Bansify Account"
+              className="flex-1 h-12 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-light-on-surface-variant dark:text-dark-on-surface-variant transition-colors cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+                {account ? 'account_circle' : 'person_outline'}
+              </span>
+              <span className="font-label text-[10px] leading-none font-semibold">
+                {account ? 'Account' : 'Sign in'}
+              </span>
+            </button>
+          </div>
+        </nav>
+      )}
 
       {/* Voice Note Dictation Modal */}
       <VoiceRecorderModal
