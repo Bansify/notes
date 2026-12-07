@@ -11,9 +11,9 @@ Part of the Bansify ecosystem (Browser, Mail, Drive, Files, Store) — same calm
 | Web app (React + Vite) | Done — source in this repo |
 | Local vault (notes, theme, export/import) | Done — browser `localStorage` |
 | Voice notes | Done — MediaRecorder, in-browser only |
-| Cloudflare Pages project | Not created yet |
-| Cloudflare Worker / API | Not created yet |
-| Bansify Account SSO (OAuth 2.0 + PKCE) | Not wired yet — `AccountModal` is UI-only today |
+| Cloudflare Pages project | Live — `bansifynotes` → https://bansifynotes.pages.dev (Git-connected, builds on push to `main`) |
+| Cloudflare Worker / API | Live — `notes` → https://notes.bansify.workers.dev (vault sync in KV, writes locked until a token is set) |
+| Bansify Account SSO (OAuth 2.0 + PKCE) | Not wired yet — `AccountModal` is UI-only today, worker still uses a shared bearer token |
 
 ## Stack
 
@@ -51,7 +51,26 @@ npm run lint     # tsc --noEmit
 
 ## Deploy (Cloudflare Pages)
 
-Build command `npm run build`, output directory `dist`. Node 20 or newer.
+Already connected: project `bansifynotes`, production branch `main`, build command `npm run build`, output directory `dist`, build caching on. Every push to `main` builds and deploys to https://bansifynotes.pages.dev.
+
+## Worker (`notes`)
+
+Source in `worker/src/index.js`, config in `wrangler.toml`. Deployed at https://notes.bansify.workers.dev with KV namespace `bansifynotes-vault` bound as `VAULT`.
+
+| Route | Method | Notes |
+| --- | --- | --- |
+| `/health` | GET | public status, reports whether auth is configured |
+| `/api/vault?user=<id>` | GET | returns the stored vault, 503 until `NOTES_API_TOKEN` is set |
+| `/api/vault` | PUT | body `{ notes: [] }`, max 5 MB, same auth gate |
+
+Redeploy with:
+
+```bash
+wrangler deploy
+wrangler secret put NOTES_API_TOKEN   # turns vault read/write on
+```
+
+The shared token is a stopgap. Replace `authorized()` with Bansify Account token verification (`accounts.bansify.com`) once SSO is wired.
 
 ## Notes
 

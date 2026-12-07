@@ -1,0 +1,12 @@
+name = "notes"
+main = "worker/src/index.js"
+compatibility_date = "2026-12-01"
+
+# Live worker: https://notes.bansify.workers.dev
+# KV namespace: bansifynotes-vault
+[[kv_namespaces]]
+binding = "VAULT"
+id = "f7cb05cd69624b9486819ce34febc918"
+
+# Vault writes stay disabled until the shared token exists:
+#   wrangler secret put NOTES_API_TOKEN
