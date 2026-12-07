@@ -2,8 +2,18 @@ name = "notes"
 main = "worker/src/index.js"
 compatibility_date = "2026-12-01"
 
-# Live worker: https://notes.bansify.workers.dev
-# KV namespace: bansifynotes-vault
+# Live on the custom domain (also notes.bansify.workers.dev)
+[[routes]]
+pattern = "api.notes.bansify.com"
+custom_domain = true
+
+# D1 — primary vault storage
+[[d1_databases]]
+binding = "DB"
+database_name = "notes"
+database_id = "91f7d0e7-b02e-42d9-ab53-090c734dd510"
+
+# KV — reserved for a future read cache, not used by the worker today
 [[kv_namespaces]]
 binding = "VAULT"
 id = "f7cb05cd69624b9486819ce34febc918"

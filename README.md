@@ -11,8 +11,9 @@ Part of the Bansify ecosystem (Browser, Mail, Drive, Files, Store) — same calm
 | Web app (React + Vite) | Done — source in this repo |
 | Local vault (notes, theme, export/import) | Done — browser `localStorage` |
 | Voice notes | Done — MediaRecorder, in-browser only |
-| Cloudflare Pages project | Live — `bansifynotes` → https://bansifynotes.pages.dev (Git-connected, builds on push to `main`) |
-| Cloudflare Worker / API | Live — `notes` → https://notes.bansify.workers.dev (vault sync in KV, writes locked until a token is set) |
+| Cloudflare Pages project | Live — `bansifynotes` → https://notes.bansify.com (Git-connected, builds on push to `main`) |
+| Cloudflare Worker / API | Live — `notes` → https://api.notes.bansify.com (vault sync in D1, writes locked until a token is set) |
+| D1 database | Created — `notes`, table `vaults`, bound to the worker as `DB` |
 | Bansify Account SSO (OAuth 2.0 + PKCE) | Not wired yet — `AccountModal` is UI-only today, worker still uses a shared bearer token |
 
 ## Stack
@@ -51,17 +52,36 @@ npm run lint     # tsc --noEmit
 
 ## Deploy (Cloudflare Pages)
 
-Already connected: project `bansifynotes`, production branch `main`, build command `npm run build`, output directory `dist`, build caching on. Every push to `main` builds and deploys to https://bansifynotes.pages.dev.
+Already connected: project `bansifynotes`, production branch `main`, build command `npm run build`, output directory `dist`, build caching on. Every push to `main` builds and deploys to https://notes.bansify.com (CNAME → `bansifynotes.pages.dev`, proxied).
 
 ## Worker (`notes`)
 
-Source in `worker/src/index.js`, config in `wrangler.toml`. Deployed at https://notes.bansify.workers.dev with KV namespace `bansifynotes-vault` bound as `VAULT`.
+Source in `worker/src/index.js`, schema in `worker/schema.sql`, config in `wrangler.toml`.
+
+| Host | Serves |
+| --- | --- |
+| `api.notes.bansify.com` | worker custom domain (production) |
+| `notes.bansify.workers.dev` | worker default subdomain |
+| `notes.bansify.com` | Pages app |
+
+Bindings: `DB` → D1 database `notes` (table `vaults`), `VAULT` → KV `bansifynotes-vault` (reserved for a read cache, unused today).
 
 | Route | Method | Notes |
 | --- | --- | --- |
-| `/health` | GET | public status, reports whether auth is configured |
+| `/health` | GET | public; pings D1 and reports whether auth is configured |
 | `/api/vault?user=<id>` | GET | returns the stored vault, 503 until `NOTES_API_TOKEN` is set |
 | `/api/vault` | PUT | body `{ notes: [] }`, max 5 MB, same auth gate |
+| `/api/vault?user=<id>` | DELETE | drops the caller's vault, same auth gate |
+
+D1 schema:
+
+```sql
+CREATE TABLE IF NOT EXISTS vaults (
+  user TEXT PRIMARY KEY,
+  payload TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+```
 
 Redeploy with:
 
