@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Archive,
   ArchiveRestore,
@@ -20,6 +21,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  AnimatedCheckmark,
+  M3_EMPHASIZED_DECEL,
+  SPRING_BOUNCY,
+  SPRING_GENTLE,
+  SPRING_SNAPPY,
+  spawnRipple,
+} from '../motion';
 import {
   CATEGORY_ICONS,
   COLOR_THEMES,
@@ -59,6 +68,16 @@ const PALETTE_COLORS: NoteColor[] = [
   'cyan',
   'surface',
 ];
+
+const ACCENT_WASH: Record<NoteColor, string> = {
+  peach: 'from-card-peach/30 dark:from-card-peach/10',
+  purple: 'from-card-purple/30 dark:from-card-purple/10',
+  mint: 'from-card-mint/30 dark:from-card-mint/10',
+  blue: 'from-card-blue/30 dark:from-card-blue/10',
+  rose: 'from-card-rose/30 dark:from-card-rose/10',
+  cyan: 'from-card-cyan/30 dark:from-card-cyan/10',
+  surface: 'from-transparent',
+};
 
 export const NoteEditor: React.FC<NoteEditorProps> = ({
   note,
@@ -119,8 +138,10 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   }, [showColorMenu, showMoreMenu, showCategoryMenu]);
 
   const theme = COLOR_THEMES[note.color] || COLOR_THEMES.peach;
+  const washClass = ACCENT_WASH[note.color] || ACCENT_WASH.surface;
   const completedCount = note.checklist.filter((c) => c.checked).length;
   const totalCount = note.checklist.length;
+  const progressPct = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
 
   const touchUpdated = (partial: Partial<Note>): Note => ({
     ...note,
@@ -138,7 +159,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   const handleToggleChecklistPanel = () => {
     if (!showChecklist) {
       setShowChecklist(true);
-      window.setTimeout(() => checkInputRef.current?.focus(), 20);
+      window.setTimeout(() => checkInputRef.current?.focus(), 60);
     } else if (note.checklist.length === 0) {
       setShowChecklist(false);
     } else {
@@ -253,20 +274,28 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface overflow-hidden">
+    <div className="relative flex h-full min-h-0 flex-col bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface overflow-hidden">
+      {/* Subtle dynamic pastel accent wash along the top */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b ${washClass} to-transparent transition-colors duration-300`}
+      />
+
       {/* Minimal Contextual Top Bar */}
-      <header className="shrink-0 flex items-center justify-between gap-2 px-4 sm:px-6 pt-3 pb-2 border-b border-light-outline-variant/35 dark:border-dark-outline-variant/30">
+      <header className="relative z-20 shrink-0 flex items-center justify-between gap-2 px-4 sm:px-6 pt-3 pb-2 border-b border-light-outline-variant/35 dark:border-dark-outline-variant/30">
         <div className="flex items-center gap-2 min-w-0">
           {showBackButton && (
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.88 }}
+              transition={SPRING_BOUNCY}
               onClick={onBack}
               aria-label="Back to notes"
-              className="relative inline-flex items-center justify-center w-10 h-10 shrink-0 text-light-on-surface dark:text-dark-on-surface hover:opacity-85 transition-opacity cursor-pointer"
+              className="scallop-btn relative inline-flex items-center justify-center w-10 h-10 shrink-0 text-light-on-surface dark:text-dark-on-surface cursor-pointer"
             >
-              <ScallopedBadge className="absolute inset-0 w-full h-full text-light-surface-container-high dark:text-dark-surface-container-high" />
+              <ScallopedBadge className="scallop-bg absolute inset-0 w-full h-full text-light-surface-container-high dark:text-dark-surface-container-high" />
               <ArrowLeft className="relative z-10 w-4 h-4" strokeWidth={2.1} />
-            </button>
+            </motion.button>
           )}
           <span className="font-mono text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant truncate tabular-nums">
             Edited {note.updatedAt}
@@ -276,38 +305,47 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
           {!note.trashed && (
             <>
-              <button
+              <motion.button
                 type="button"
+                whileHover={{ scale: 1.06 }}
+                whileTap={{ scale: 0.82, rotate: note.pinned ? 18 : -24 }}
+                transition={SPRING_BOUNCY}
                 onClick={handleTogglePin}
                 aria-label={note.pinned ? 'Unpin note' : 'Pin note'}
                 title={note.pinned ? 'Unpin' : 'Pin'}
-                className={`inline-flex items-center justify-center w-9 h-9 rounded-full transition-colors cursor-pointer ${
+                className={`inline-flex items-center justify-center w-9 h-9 rounded-full transition-colors duration-200 cursor-pointer ${
                   note.pinned
-                    ? 'bg-card-peach text-on-card-peach'
+                    ? 'bg-card-peach text-on-card-peach shadow-xs'
                     : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
                 }`}
               >
                 <Pin className={`w-4 h-4 ${note.pinned ? 'fill-current' : ''}`} strokeWidth={2} />
-              </button>
+              </motion.button>
 
-              <button
+              <motion.button
                 type="button"
+                whileHover={{ scale: 1.06 }}
+                whileTap={{ scale: 0.88 }}
+                transition={SPRING_SNAPPY}
                 onClick={handleToggleChecklistPanel}
                 aria-label="Checklist"
                 title="Add checklist"
-                className={`inline-flex items-center justify-center w-9 h-9 rounded-full transition-colors cursor-pointer ${
+                className={`inline-flex items-center justify-center w-9 h-9 rounded-full transition-colors duration-200 cursor-pointer ${
                   showChecklist
-                    ? 'bg-card-mint text-on-card-mint'
+                    ? 'bg-card-mint text-on-card-mint shadow-xs'
                     : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
                 }`}
               >
                 <CheckSquare className="w-4 h-4" strokeWidth={2} />
-              </button>
+              </motion.button>
 
               {/* Color picker */}
               <div className="relative">
-                <button
+                <motion.button
                   type="button"
+                  whileHover={{ scale: 1.06 }}
+                  whileTap={{ scale: 0.88 }}
+                  transition={SPRING_SNAPPY}
                   onClick={() => {
                     setShowColorMenu((v) => !v);
                     setShowMoreMenu(false);
@@ -315,58 +353,79 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                   }}
                   aria-label="Note color"
                   title="Note color"
-                  className="inline-flex items-center justify-center w-9 h-9 rounded-full text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors cursor-pointer"
+                  className={`inline-flex items-center justify-center w-9 h-9 rounded-full transition-colors cursor-pointer ${
+                    showColorMenu
+                      ? 'bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
+                  }`}
                 >
                   <Palette className="w-4 h-4" strokeWidth={2} />
-                </button>
+                </motion.button>
 
-                {showColorMenu && (
-                  <div className="absolute right-0 mt-2 p-2 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant/60 dark:border-dark-outline-variant/60 shadow-xl flex items-center gap-1.5 z-30">
-                    {PALETTE_COLORS.map((c) => {
-                      const cTheme = COLOR_THEMES[c];
-                      return (
-                        <button
-                          key={c}
-                          type="button"
-                          onClick={() => {
-                            onUpdateNote(touchUpdated({ color: c }));
-                            setShowColorMenu(false);
-                          }}
-                          title={cTheme.label}
-                          aria-label={cTheme.label}
-                          className={`w-6 h-6 rounded-full flex items-center justify-center transition-transform hover:scale-110 cursor-pointer ${
-                            c === 'surface'
-                              ? 'bg-light-surface-container dark:bg-dark-surface-container border border-light-outline/50 dark:border-dark-outline/50'
-                              : cTheme.bgClass
-                          } ${
-                            note.color === c
-                              ? 'ring-2 ring-light-primary dark:ring-dark-primary ring-offset-1 ring-offset-light-surface-container-lowest dark:ring-offset-dark-surface-container-high'
-                              : ''
-                          }`}
-                        >
-                          {note.color === c && (
-                            <Check
-                              className={`w-3.5 h-3.5 ${
-                                c === 'surface'
-                                  ? 'text-light-on-surface dark:text-dark-on-surface'
-                                  : cTheme.textClass
-                              }`}
-                              strokeWidth={2.5}
-                            />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                <AnimatePresence>
+                  {showColorMenu && (
+                    <motion.div
+                      initial={{ opacity: 0, scale: 0.86, y: -6 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.9, y: -4, transition: { duration: 0.12 } }}
+                      transition={SPRING_SNAPPY}
+                      style={{ transformOrigin: 'top right' }}
+                      className="absolute right-0 mt-2 p-2 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant/60 dark:border-dark-outline-variant/60 shadow-xl flex items-center gap-1.5 z-30"
+                    >
+                      {PALETTE_COLORS.map((c, idx) => {
+                        const cTheme = COLOR_THEMES[c];
+                        return (
+                          <motion.button
+                            key={c}
+                            type="button"
+                            initial={{ scale: 0.5, opacity: 0 }}
+                            animate={{ scale: 1, opacity: 1 }}
+                            transition={{ delay: idx * 0.02, ...SPRING_BOUNCY }}
+                            whileHover={{ scale: 1.18 }}
+                            whileTap={{ scale: 0.88 }}
+                            onClick={() => {
+                              onUpdateNote(touchUpdated({ color: c }));
+                              setShowColorMenu(false);
+                            }}
+                            title={cTheme.label}
+                            aria-label={cTheme.label}
+                            className={`w-6 h-6 rounded-full flex items-center justify-center cursor-pointer ${
+                              c === 'surface'
+                                ? 'bg-light-surface-container dark:bg-dark-surface-container border border-light-outline/50 dark:border-dark-outline/50'
+                                : cTheme.bgClass
+                            } ${
+                              note.color === c
+                                ? 'ring-2 ring-light-primary dark:ring-dark-primary ring-offset-1 ring-offset-light-surface-container-lowest dark:ring-offset-dark-surface-container-high'
+                                : ''
+                            }`}
+                          >
+                            {note.color === c && (
+                              <Check
+                                className={`w-3.5 h-3.5 ${
+                                  c === 'surface'
+                                    ? 'text-light-on-surface dark:text-dark-on-surface'
+                                    : cTheme.textClass
+                                }`}
+                                strokeWidth={2.5}
+                              />
+                            )}
+                          </motion.button>
+                        );
+                      })}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
             </>
           )}
 
           {/* Overflow menu */}
           <div className="relative">
-            <button
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.06 }}
+              whileTap={{ scale: 0.88 }}
+              transition={SPRING_SNAPPY}
               onClick={() => {
                 setShowMoreMenu((v) => !v);
                 setShowColorMenu(false);
@@ -374,190 +433,239 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
               }}
               aria-label="More options"
               title="More options"
-              className="inline-flex items-center justify-center w-9 h-9 rounded-full text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors cursor-pointer"
+              className={`inline-flex items-center justify-center w-9 h-9 rounded-full transition-colors cursor-pointer ${
+                showMoreMenu
+                  ? 'bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface'
+                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
+              }`}
             >
               <MoreVertical className="w-4 h-4" strokeWidth={2} />
-            </button>
+            </motion.button>
 
-            {showMoreMenu && (
-              <div className="absolute right-0 mt-2 w-48 rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant/60 dark:border-dark-outline-variant/60 shadow-xl py-1.5 z-30 text-[13px]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMoreMenu(false);
-                    void handleCopyText();
-                  }}
-                  className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container-highest cursor-pointer"
+            <AnimatePresence>
+              {showMoreMenu && (
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.9, y: -6 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.92, y: -4, transition: { duration: 0.12 } }}
+                  transition={SPRING_SNAPPY}
+                  style={{ transformOrigin: 'top right' }}
+                  className="absolute right-0 mt-2 w-48 rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant/60 dark:border-dark-outline-variant/60 shadow-xl py-1.5 z-30 text-[13px] overflow-hidden"
                 >
-                  <Share2 className="w-4 h-4 opacity-75" />
-                  <span>Copy text</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMoreMenu(false);
-                    onDuplicateNote(note);
-                  }}
-                  className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container-highest cursor-pointer"
-                >
-                  <Copy className="w-4 h-4 opacity-75" />
-                  <span>Duplicate</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMoreMenu(false);
-                    handleExportMarkdown();
-                  }}
-                  className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container-highest cursor-pointer"
-                >
-                  <Download className="w-4 h-4 opacity-75" />
-                  <span>Export Markdown</span>
-                </button>
-                {!note.trashed && (
-                  <>
-                    <div className="my-1 border-t border-light-outline-variant/40 dark:border-dark-outline-variant/40" />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowMoreMenu(false);
-                        setShowAddTagInput(true);
-                      }}
-                      className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container-highest cursor-pointer"
-                    >
-                      <Tag className="w-4 h-4 opacity-75" />
-                      <span>Add tag</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowMoreMenu(false);
-                        fileInputRef.current?.click();
-                      }}
-                      className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container-highest cursor-pointer"
-                    >
-                      <ImagePlus className="w-4 h-4 opacity-75" />
-                      <span>Attach image</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowMoreMenu(false);
-                        onOpenVoiceModal();
-                      }}
-                      className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container-highest cursor-pointer"
-                    >
-                      <Mic className="w-4 h-4 opacity-75" />
-                      <span>Voice note</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onUpdateNote(touchUpdated({ archived: !note.archived, pinned: false }));
-                        setShowMoreMenu(false);
-                        onShowToast(note.archived ? 'Restored from Archive' : 'Archived note');
-                      }}
-                      className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container-highest cursor-pointer"
-                    >
-                      {note.archived ? (
-                        <ArchiveRestore className="w-4 h-4 opacity-75" />
-                      ) : (
-                        <Archive className="w-4 h-4 opacity-75" />
-                      )}
-                      <span>{note.archived ? 'Unarchive' : 'Archive'}</span>
-                    </button>
-                  </>
-                )}
-                <div className="my-1 border-t border-light-outline-variant/40 dark:border-dark-outline-variant/40" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMoreMenu(false);
-                    onDeleteNote(note.id);
-                  }}
-                  className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-light-error dark:text-dark-error hover:bg-light-error-container/30 dark:hover:bg-dark-error-container/30 cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  <span>{note.trashed ? 'Delete forever' : 'Move to Trash'}</span>
-                </button>
-              </div>
-            )}
+                  <button
+                    type="button"
+                    onPointerDown={spawnRipple}
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      void handleCopyText();
+                    }}
+                    className="m3-ripple w-full px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container-highest transition-colors cursor-pointer"
+                  >
+                    <Share2 className="w-4 h-4 opacity-75" />
+                    <span>Copy text</span>
+                  </button>
+                  <button
+                    type="button"
+                    onPointerDown={spawnRipple}
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      onDuplicateNote(note);
+                    }}
+                    className="m3-ripple w-full px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container-highest transition-colors cursor-pointer"
+                  >
+                    <Copy className="w-4 h-4 opacity-75" />
+                    <span>Duplicate</span>
+                  </button>
+                  <button
+                    type="button"
+                    onPointerDown={spawnRipple}
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      handleExportMarkdown();
+                    }}
+                    className="m3-ripple w-full px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container-highest transition-colors cursor-pointer"
+                  >
+                    <Download className="w-4 h-4 opacity-75" />
+                    <span>Export Markdown</span>
+                  </button>
+                  {!note.trashed && (
+                    <>
+                      <div className="my-1 border-t border-light-outline-variant/40 dark:border-dark-outline-variant/40" />
+                      <button
+                        type="button"
+                        onPointerDown={spawnRipple}
+                        onClick={() => {
+                          setShowMoreMenu(false);
+                          setShowAddTagInput(true);
+                        }}
+                        className="m3-ripple w-full px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container-highest transition-colors cursor-pointer"
+                      >
+                        <Tag className="w-4 h-4 opacity-75" />
+                        <span>Add tag</span>
+                      </button>
+                      <button
+                        type="button"
+                        onPointerDown={spawnRipple}
+                        onClick={() => {
+                          setShowMoreMenu(false);
+                          fileInputRef.current?.click();
+                        }}
+                        className="m3-ripple w-full px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container-highest transition-colors cursor-pointer"
+                      >
+                        <ImagePlus className="w-4 h-4 opacity-75" />
+                        <span>Attach image</span>
+                      </button>
+                      <button
+                        type="button"
+                        onPointerDown={spawnRipple}
+                        onClick={() => {
+                          setShowMoreMenu(false);
+                          onOpenVoiceModal();
+                        }}
+                        className="m3-ripple w-full px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container-highest transition-colors cursor-pointer"
+                      >
+                        <Mic className="w-4 h-4 opacity-75" />
+                        <span>Voice note</span>
+                      </button>
+                      <button
+                        type="button"
+                        onPointerDown={spawnRipple}
+                        onClick={() => {
+                          onUpdateNote(touchUpdated({ archived: !note.archived, pinned: false }));
+                          setShowMoreMenu(false);
+                          onShowToast(note.archived ? 'Restored from Archive' : 'Archived note');
+                        }}
+                        className="m3-ripple w-full px-3.5 py-2 text-left flex items-center gap-2.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container-highest transition-colors cursor-pointer"
+                      >
+                        {note.archived ? (
+                          <ArchiveRestore className="w-4 h-4 opacity-75" />
+                        ) : (
+                          <Archive className="w-4 h-4 opacity-75" />
+                        )}
+                        <span>{note.archived ? 'Unarchive' : 'Archive'}</span>
+                      </button>
+                    </>
+                  )}
+                  <div className="my-1 border-t border-light-outline-variant/40 dark:border-dark-outline-variant/40" />
+                  <button
+                    type="button"
+                    onPointerDown={spawnRipple}
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      onDeleteNote(note.id);
+                    }}
+                    className="m3-ripple w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-light-error dark:text-dark-error hover:bg-light-error-container/30 dark:hover:bg-dark-error-container/30 transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>{note.trashed ? 'Delete forever' : 'Move to Trash'}</span>
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
       </header>
 
       {/* Trash Notice Banner */}
-      {note.trashed && (
-        <div className="shrink-0 mx-4 sm:mx-6 mt-3 max-w-3xl self-center w-[calc(100%-2rem)] sm:w-[calc(100%-3rem)] rounded-2xl bg-card-rose/40 dark:bg-card-rose/15 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-medium text-on-card-rose dark:text-card-rose">
-            This note is in Trash.
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onRestoreNote(note.id)}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container font-semibold text-light-on-surface dark:text-dark-on-surface cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Restore</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onDeleteNote(note.id)}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-light-error text-white font-semibold cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Delete forever</span>
-            </button>
-          </div>
-        </div>
-      )}
+      <AnimatePresence initial={false}>
+        {note.trashed && (
+          <motion.div
+            initial={{ opacity: 0, y: -10, height: 0 }}
+            animate={{ opacity: 1, y: 0, height: 'auto' }}
+            exit={{ opacity: 0, y: -8, height: 0 }}
+            transition={{ duration: 0.22, ease: M3_EMPHASIZED_DECEL }}
+            className="relative z-10 shrink-0 overflow-hidden px-4 sm:px-6"
+          >
+            <div className="mt-3 mx-auto max-w-3xl rounded-2xl bg-card-rose/40 dark:bg-card-rose/15 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-on-card-rose dark:text-card-rose">
+                This note is in Trash.
+              </span>
+              <div className="flex items-center gap-2">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.94 }}
+                  onClick={() => onRestoreNote(note.id)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container font-semibold text-light-on-surface dark:text-dark-on-surface cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Restore</span>
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.94 }}
+                  onClick={() => onDeleteNote(note.id)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-light-error text-white font-semibold cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete forever</span>
+                </motion.button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Clean Writing Surface */}
-      <div className="flex-1 overflow-y-auto overscroll-contain px-5 sm:px-8 py-6">
+      <div className="relative z-10 flex-1 overflow-y-auto overscroll-contain px-5 sm:px-8 py-6">
         <div className="mx-auto w-full max-w-3xl flex flex-col gap-5">
           {/* Category pill */}
           <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
             <div className="relative">
-              <button
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.94 }}
+                transition={SPRING_SNAPPY}
                 onClick={() => {
                   setShowCategoryMenu((v) => !v);
                   setShowColorMenu(false);
                   setShowMoreMenu(false);
                 }}
-                className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold cursor-pointer transition-opacity hover:opacity-90 ${
+                className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold cursor-pointer transition-colors duration-250 hover:opacity-90 ${
                   note.color === 'surface'
                     ? 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant'
                     : `${theme.bgClass} ${theme.textClass}`
                 }`}
               >
                 <span>{note.category}</span>
-                <ChevronDown className="w-3.5 h-3.5 opacity-80" />
-              </button>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 opacity-80 transition-transform duration-200 ${
+                    showCategoryMenu ? 'rotate-180' : ''
+                  }`}
+                />
+              </motion.button>
 
-              {showCategoryMenu && (
-                <div className="absolute left-0 mt-1.5 w-36 rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant/60 dark:border-dark-outline-variant/60 shadow-xl py-1 z-30">
-                  {CATEGORIES.map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => {
-                        onUpdateNote(
-                          touchUpdated({ category: cat, icon: CATEGORY_ICONS[cat] || note.icon }),
-                        );
-                        setShowCategoryMenu(false);
-                      }}
-                      className="w-full px-3 py-1.5 text-left text-xs font-medium flex items-center justify-between hover:bg-light-surface-container dark:hover:bg-dark-surface-container-highest cursor-pointer"
-                    >
-                      <span>{cat}</span>
-                      {note.category === cat && (
-                        <Check className="w-3.5 h-3.5 text-light-primary dark:text-dark-primary" />
-                      )}
-                    </button>
-                  ))}
-                </div>
-              )}
+              <AnimatePresence>
+                {showCategoryMenu && (
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.9, y: -6 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.92, y: -4, transition: { duration: 0.12 } }}
+                    transition={SPRING_SNAPPY}
+                    style={{ transformOrigin: 'top left' }}
+                    className="absolute left-0 mt-1.5 w-36 rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant/60 dark:border-dark-outline-variant/60 shadow-xl py-1 z-30 overflow-hidden"
+                  >
+                    {CATEGORIES.map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onPointerDown={spawnRipple}
+                        onClick={() => {
+                          onUpdateNote(
+                            touchUpdated({ category: cat, icon: CATEGORY_ICONS[cat] || note.icon }),
+                          );
+                          setShowCategoryMenu(false);
+                        }}
+                        className="m3-ripple w-full px-3 py-1.5 text-left text-xs font-medium flex items-center justify-between hover:bg-light-surface-container dark:hover:bg-dark-surface-container-highest transition-colors cursor-pointer"
+                      >
+                        <span>{cat}</span>
+                        {note.category === cat && (
+                          <Check className="w-3.5 h-3.5 text-light-primary dark:text-dark-primary" />
+                        )}
+                      </button>
+                    ))}
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           </div>
 
@@ -582,94 +690,141 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             className="w-full min-h-[180px] bg-transparent border-0 p-0 font-body text-[15px] leading-[1.7] text-light-on-surface dark:text-dark-on-surface placeholder:text-light-outline/70 dark:placeholder:text-dark-outline/70 focus:outline-none resize-none select-text"
           />
 
-          {/* Checklist (shown cleanly only when note has items or toggled on) */}
-          {showChecklist && (
-            <section
-              aria-label="Checklist"
-              className="rounded-[20px] bg-light-surface-container dark:bg-dark-surface-container p-4 flex flex-col gap-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <input
-                  type="text"
-                  value={note.checklistTitle || 'Checklist'}
-                  onChange={(e) =>
-                    onUpdateNote(touchUpdated({ checklistTitle: e.target.value }))
-                  }
-                  aria-label="Checklist title"
-                  className="bg-transparent border-0 p-0 text-xs font-bold uppercase tracking-[0.08em] text-on-card-mint dark:text-card-mint focus:outline-none"
-                />
-                {totalCount > 0 && (
-                  <span className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-                    {completedCount}/{totalCount}
-                  </span>
-                )}
-              </div>
-
-              {note.checklist.length > 0 && (
-                <ul className="flex flex-col gap-2">
-                  {note.checklist.map((item) => (
-                    <li key={item.id} className="group flex items-center gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleCheckItem(item.id)}
-                        aria-label={item.checked ? `Uncheck ${item.text}` : `Check ${item.text}`}
-                        className={`w-5 h-5 rounded-[6px] flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-                          item.checked
-                            ? 'bg-card-mint text-on-card-mint'
-                            : 'border-[1.8px] border-light-outline dark:border-dark-outline hover:border-card-mint'
-                        }`}
-                      >
-                        {item.checked && <Check className="w-3.5 h-3.5" strokeWidth={2.6} />}
-                      </button>
-                      <input
-                        type="text"
-                        value={item.text}
-                        onChange={(e) => handleUpdateCheckItemText(item.id, e.target.value)}
-                        className={`flex-1 min-w-0 bg-transparent border-0 p-0 font-body text-[14px] focus:outline-none select-text ${
-                          item.checked
-                            ? 'line-through text-light-on-surface-variant dark:text-dark-on-surface-variant'
-                            : 'text-light-on-surface dark:text-dark-on-surface'
-                        }`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteCheckItem(item.id)}
-                        aria-label="Remove item"
-                        className="opacity-40 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 w-6 h-6 rounded-full flex items-center justify-center text-light-outline dark:text-dark-outline hover:text-light-error dark:hover:text-dark-error cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              <form
-                onSubmit={handleAddCheckItem}
-                className="flex items-center gap-2.5 pt-1 border-t border-light-outline-variant/30 dark:border-dark-outline-variant/30"
+          {/* Checklist (smooth spring reveal when present or toggled on) */}
+          <AnimatePresence initial={false}>
+            {showChecklist && (
+              <motion.section
+                key="checklist-panel"
+                initial={{ opacity: 0, y: 10, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -6, scale: 0.98, transition: { duration: 0.16 } }}
+                transition={SPRING_GENTLE}
+                aria-label="Checklist"
+                className="rounded-[20px] bg-light-surface-container dark:bg-dark-surface-container p-4 flex flex-col gap-3"
               >
-                <Plus className="w-4 h-4 text-light-outline dark:text-dark-outline shrink-0" />
-                <input
-                  ref={checkInputRef}
-                  type="text"
-                  value={newCheckItemText}
-                  onChange={(e) => setNewCheckItemText(e.target.value)}
-                  placeholder="Add item..."
-                  className="flex-1 min-w-0 bg-transparent border-0 p-0 font-body text-[14px] text-light-on-surface dark:text-dark-on-surface placeholder:text-light-outline dark:placeholder:text-dark-outline focus:outline-none select-text"
-                />
-                {newCheckItemText.trim() && (
-                  <button
-                    type="submit"
-                    className="px-2.5 py-1 rounded-full bg-card-mint text-on-card-mint text-xs font-semibold cursor-pointer"
-                  >
-                    Add
-                  </button>
-                )}
-              </form>
-            </section>
-          )}
+                <div className="flex items-center justify-between gap-2">
+                  <input
+                    type="text"
+                    value={note.checklistTitle || 'Checklist'}
+                    onChange={(e) =>
+                      onUpdateNote(touchUpdated({ checklistTitle: e.target.value }))
+                    }
+                    aria-label="Checklist title"
+                    className="bg-transparent border-0 p-0 text-xs font-bold uppercase tracking-[0.08em] text-on-card-mint dark:text-card-mint focus:outline-none"
+                  />
+                  {totalCount > 0 && (
+                    <motion.span
+                      key={`${completedCount}-${totalCount}`}
+                      initial={{ scale: 0.85 }}
+                      animate={{ scale: 1 }}
+                      transition={SPRING_BOUNCY}
+                      className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums"
+                    >
+                      {completedCount}/{totalCount}
+                    </motion.span>
+                  )}
+                </div>
 
-          {/* Existing code/spec callouts (shown only if note contains them) */}
+                {totalCount > 0 && (
+                  <div className="h-1 rounded-full bg-light-surface-container-highest dark:bg-dark-surface-container-highest overflow-hidden">
+                    <motion.div
+                      initial={false}
+                      animate={{ width: `${progressPct}%` }}
+                      transition={SPRING_GENTLE}
+                      className="h-full rounded-full bg-card-mint"
+                    />
+                  </div>
+                )}
+
+                {note.checklist.length > 0 && (
+                  <ul className="flex flex-col gap-2">
+                    <AnimatePresence initial={false}>
+                      {note.checklist.map((item) => (
+                        <motion.li
+                          key={item.id}
+                          layout="position"
+                          initial={{ opacity: 0, y: -6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, x: -12, transition: { duration: 0.15 } }}
+                          transition={SPRING_SNAPPY}
+                          className="group flex items-center gap-2.5"
+                        >
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.8 }}
+                            animate={{ scale: item.checked ? [1, 1.18, 1] : 1 }}
+                            transition={SPRING_BOUNCY}
+                            onClick={() => handleToggleCheckItem(item.id)}
+                            aria-label={
+                              item.checked ? `Uncheck ${item.text}` : `Check ${item.text}`
+                            }
+                            className={`w-5 h-5 rounded-[6px] flex items-center justify-center shrink-0 transition-colors duration-200 cursor-pointer ${
+                              item.checked
+                                ? 'bg-card-mint text-on-card-mint'
+                                : 'border-[1.8px] border-light-outline dark:border-dark-outline hover:border-card-mint'
+                            }`}
+                          >
+                            <AnimatedCheckmark checked={item.checked} className="w-3.5 h-3.5" />
+                          </motion.button>
+                          <input
+                            type="text"
+                            value={item.text}
+                            onChange={(e) => handleUpdateCheckItemText(item.id, e.target.value)}
+                            className={`flex-1 min-w-0 bg-transparent border-0 p-0 font-body text-[14px] focus:outline-none select-text transition-opacity duration-200 ${
+                              item.checked
+                                ? 'line-through opacity-60 text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                                : 'text-light-on-surface dark:text-dark-on-surface'
+                            }`}
+                          />
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.82 }}
+                            onClick={() => handleDeleteCheckItem(item.id)}
+                            aria-label="Remove item"
+                            className="opacity-40 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 w-6 h-6 rounded-full flex items-center justify-center text-light-outline dark:text-dark-outline hover:text-light-error dark:hover:text-dark-error transition-opacity cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </motion.button>
+                        </motion.li>
+                      ))}
+                    </AnimatePresence>
+                  </ul>
+                )}
+
+                <form
+                  onSubmit={handleAddCheckItem}
+                  className="flex items-center gap-2.5 pt-1 border-t border-light-outline-variant/30 dark:border-dark-outline-variant/30"
+                >
+                  <Plus className="w-4 h-4 text-light-outline dark:text-dark-outline shrink-0" />
+                  <input
+                    ref={checkInputRef}
+                    type="text"
+                    value={newCheckItemText}
+                    onChange={(e) => setNewCheckItemText(e.target.value)}
+                    placeholder="Add item..."
+                    className="flex-1 min-w-0 bg-transparent border-0 p-0 font-body text-[14px] text-light-on-surface dark:text-dark-on-surface placeholder:text-light-outline dark:placeholder:text-dark-outline focus:outline-none select-text"
+                  />
+                  <AnimatePresence>
+                    {newCheckItemText.trim() && (
+                      <motion.button
+                        type="submit"
+                        initial={{ opacity: 0, scale: 0.8 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.8 }}
+                        whileTap={{ scale: 0.92 }}
+                        transition={SPRING_SNAPPY}
+                        className="px-2.5 py-1 rounded-full bg-card-mint text-on-card-mint text-xs font-semibold cursor-pointer"
+                      >
+                        Add
+                      </motion.button>
+                    )}
+                  </AnimatePresence>
+                </form>
+              </motion.section>
+            )}
+          </AnimatePresence>
+
+          {/* Existing code/spec callouts */}
           {note.callouts.length > 0 && (
             <div className="flex flex-col gap-2">
               {note.callouts.map((callout) => (
@@ -706,8 +861,11 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
           {note.voiceMemos.length > 0 && (
             <div className="flex flex-col gap-2">
               {note.voiceMemos.map((memo) => (
-                <div
+                <motion.div
                   key={memo.id}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={SPRING_GENTLE}
                   className="rounded-[16px] bg-light-surface-container dark:bg-dark-surface-container p-3 flex items-start gap-2.5"
                 >
                   <span className="w-7 h-7 rounded-full bg-card-purple text-on-card-purple flex items-center justify-center shrink-0">
@@ -719,7 +877,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                     </p>
                     <p className="text-xs mt-0.5 select-text">{memo.transcript}</p>
                   </div>
-                </div>
+                </motion.div>
               ))}
             </div>
           )}
@@ -728,15 +886,18 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
           {note.attachments.length > 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
               {note.attachments.map((att) => (
-                <div
+                <motion.div
                   key={att.id}
+                  initial={{ opacity: 0, scale: 0.94 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={SPRING_GENTLE}
                   className="group relative rounded-2xl overflow-hidden bg-light-surface-container dark:bg-dark-surface-container"
                 >
                   <img
                     src={att.dataUrl}
                     alt={att.name}
                     referrerPolicy="no-referrer"
-                    className="w-full h-32 object-cover"
+                    className="w-full h-32 object-cover transition-transform duration-300 group-hover:scale-103"
                   />
                   <button
                     type="button"
@@ -752,32 +913,39 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
-                </div>
+                </motion.div>
               ))}
             </div>
           )}
 
-          {/* Tags (clean tonal chips, shown only when note has tags or adding one) */}
+          {/* Tags (animated tonal chips) */}
           {(note.tags.length > 0 || showAddTagInput) && (
             <div className="flex flex-wrap items-center gap-1.5 pt-2">
-              {note.tags.map((tag) => (
-                <span
-                  key={tag}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant text-xs font-medium"
-                >
-                  <span>#{tag}</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateNote(touchUpdated({ tags: note.tags.filter((t) => t !== tag) }))
-                    }
-                    aria-label={`Remove tag ${tag}`}
-                    className="hover:text-light-on-surface dark:hover:text-dark-on-surface cursor-pointer"
+              <AnimatePresence initial={false}>
+                {note.tags.map((tag) => (
+                  <motion.span
+                    key={tag}
+                    layout
+                    initial={{ opacity: 0, scale: 0.78 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.78, transition: { duration: 0.12 } }}
+                    transition={SPRING_BOUNCY}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant text-xs font-medium"
                   >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              ))}
+                    <span>#{tag}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateNote(touchUpdated({ tags: note.tags.filter((t) => t !== tag) }))
+                      }
+                      aria-label={`Remove tag ${tag}`}
+                      className="hover:text-light-on-surface dark:hover:text-dark-on-surface cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </motion.span>
+                ))}
+              </AnimatePresence>
 
               {showAddTagInput && (
                 <form onSubmit={handleAddTag} className="inline-flex">

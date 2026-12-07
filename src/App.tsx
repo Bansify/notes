@@ -5,6 +5,13 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AnimatePresence,
+  LayoutGroup,
+  MotionConfig,
+  motion,
+  type PanInfo,
+} from 'motion/react';
+import {
   CheckCircle2,
   Columns2,
   LayoutGrid,
@@ -17,6 +24,17 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import {
+  BACKDROP_TRANSITION,
+  M3_EMPHASIZED,
+  M3_EMPHASIZED_ACCEL,
+  M3_EMPHASIZED_DECEL,
+  SCREEN_TRANSITION,
+  SPRING_BOUNCY,
+  SPRING_GENTLE,
+  SPRING_SNAPPY,
+  spawnRipple,
+} from './motion';
 import { AccountAvatarButton } from './components/AccountAvatarButton';
 import { AccountSheet } from './components/AccountSheet';
 import { NoteCard } from './components/NoteCard';
@@ -192,9 +210,16 @@ export default function App() {
     }
   }, [notes, storageKey, account]);
 
-  // Apply light/dark theme + browser theme-color.
+  // Apply light/dark theme + browser theme-color with smooth one-shot surface blend.
+  const firstThemePaintRef = useRef(true);
   useEffect(() => {
     const root = document.documentElement;
+    let cleanupTimer: number | undefined;
+    if (!firstThemePaintRef.current) {
+      root.classList.add('theme-transitioning');
+      cleanupTimer = window.setTimeout(() => root.classList.remove('theme-transitioning'), 280);
+    }
+    firstThemePaintRef.current = false;
     root.classList.toggle('dark', isDarkMode);
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (meta) meta.content = isDarkMode ? '#121118' : '#F7F5FA';
@@ -203,6 +228,9 @@ export default function App() {
     } catch {
       // ignore
     }
+    return () => {
+      if (cleanupTimer !== undefined) window.clearTimeout(cleanupTimer);
+    };
   }, [isDarkMode]);
 
   useEffect(() => {
@@ -994,50 +1022,100 @@ export default function App() {
     />
   );
 
+  const handleDrawerDragEnd = useCallback(
+    (_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
+      if (info.offset.x < -75 || info.velocity.x < -380) {
+        setMobileNavOpen(false);
+      }
+    },
+    [],
+  );
+
   const notesFeed = (compactCols: boolean) => (
     <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 pb-24 md:pb-8 pt-2">
-      <div className={compactCols ? 'flex flex-col gap-5' : 'mx-auto w-full max-w-5xl flex flex-col gap-6'}>
+      <div
+        className={
+          compactCols
+            ? 'flex flex-col gap-5'
+            : 'mx-auto w-full max-w-5xl flex flex-col gap-6'
+        }
+      >
         {/* Section Heading */}
         <div className="flex items-center justify-between gap-2 px-1">
-          <div className="flex items-baseline gap-2.5 min-w-0">
-            <h1 className="text-[20px] font-bold tracking-tight text-light-on-surface dark:text-dark-on-surface truncate">
-              {searchQuery.trim() ? 'Search results' : FILTER_TITLES[activeFilter]}
-            </h1>
-            <span className="font-mono text-xs text-light-outline dark:text-dark-outline tabular-nums shrink-0">
-              {filteredNotes.length}
-            </span>
-          </div>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={searchQuery.trim() ? 'search' : activeFilter}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.18, ease: M3_EMPHASIZED }}
+              className="flex items-baseline gap-2.5 min-w-0"
+            >
+              <h1 className="text-[20px] font-bold tracking-tight text-light-on-surface dark:text-dark-on-surface truncate">
+                {searchQuery.trim() ? 'Search results' : FILTER_TITLES[activeFilter]}
+              </h1>
+              <span className="font-mono text-xs text-light-outline dark:text-dark-outline tabular-nums shrink-0">
+                {filteredNotes.length}
+              </span>
+            </motion.div>
+          </AnimatePresence>
 
           <div className="flex items-center gap-1.5">
             {activeFilter === 'Trash' && counts.trash > 0 && (
-              <button
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.94 }}
+                onPointerDown={spawnRipple}
                 onClick={() => void handleEmptyTrash()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-light-error-container/60 dark:bg-dark-error-container/40 text-light-error dark:text-dark-error text-xs font-semibold hover:opacity-90 cursor-pointer"
+                className="m3-ripple inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-light-error-container/60 dark:bg-dark-error-container/40 text-light-error dark:text-dark-error text-xs font-semibold hover:opacity-90 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Empty Trash</span>
-              </button>
+              </motion.button>
             )}
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.88 }}
+              transition={SPRING_SNAPPY}
               onClick={() => setIsGridView((v) => !v)}
               aria-label={isGridView ? 'Switch to list view' : 'Switch to grid view'}
               title={isGridView ? 'List view' : 'Grid view'}
               className="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant cursor-pointer"
             >
-              {isGridView ? <List className="w-4 h-4" /> : <LayoutGrid className="w-4 h-4" />}
-            </button>
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.span
+                  key={isGridView ? 'list' : 'grid'}
+                  initial={{ scale: 0.6, rotate: -30, opacity: 0 }}
+                  animate={{ scale: 1, rotate: 0, opacity: 1 }}
+                  exit={{ scale: 0.6, rotate: 30, opacity: 0 }}
+                  transition={{ duration: 0.16, ease: M3_EMPHASIZED }}
+                  className="inline-flex"
+                >
+                  {isGridView ? <List className="w-4 h-4" /> : <LayoutGrid className="w-4 h-4" />}
+                </motion.span>
+              </AnimatePresence>
+            </motion.button>
           </div>
         </div>
 
         {/* Empty State */}
         {filteredNotes.length === 0 ? (
-          <div className="my-12 mx-auto max-w-sm rounded-[24px] bg-light-surface-container dark:bg-dark-surface-container p-8 flex flex-col items-center text-center gap-3">
-            <span className="relative w-12 h-12 flex items-center justify-center">
+          <motion.div
+            key={`empty-${activeFilter}-${Boolean(searchQuery.trim())}`}
+            initial={{ opacity: 0, y: 14, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={SPRING_GENTLE}
+            className="my-12 mx-auto max-w-sm rounded-[24px] bg-light-surface-container dark:bg-dark-surface-container p-8 flex flex-col items-center text-center gap-3"
+          >
+            <motion.span
+              initial={{ rotate: -18, scale: 0.8 }}
+              animate={{ rotate: 0, scale: 1 }}
+              transition={SPRING_BOUNCY}
+              className="relative w-12 h-12 flex items-center justify-center"
+            >
               <ScallopedBadge className="absolute inset-0 w-full h-full text-card-purple" />
               <StickyNote className="relative z-10 w-5 h-5 text-on-card-purple" />
-            </span>
+            </motion.span>
             <p className="text-[15px] font-semibold">
               {searchQuery.trim()
                 ? 'No matching notes'
@@ -1055,259 +1133,266 @@ export default function App() {
                   : 'Create your first note to get started.'}
             </p>
             {activeFilter !== 'Trash' && activeFilter !== 'Archived' && (
-              <button
+              <motion.button
                 type="button"
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.94 }}
+                transition={SPRING_SNAPPY}
+                onPointerDown={spawnRipple}
                 onClick={() => {
                   setSearchQuery('');
                   handleCreateNote();
                 }}
-                className="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-card-mint text-on-card-mint text-xs font-semibold cursor-pointer"
+                className="m3-ripple mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-card-mint text-on-card-mint text-xs font-semibold cursor-pointer shadow-xs"
               >
                 <Plus className="w-4 h-4" />
                 <span>New note</span>
-              </button>
+              </motion.button>
             )}
-          </div>
+          </motion.div>
         ) : (
-          <>
+          <LayoutGroup id="notes-feed">
             {/* Pinned Notes */}
-            {pinnedNotes.length > 0 && (
-              <section className="flex flex-col gap-2.5" aria-labelledby="pinned-heading">
-                <h2
-                  id="pinned-heading"
-                  className="px-1 text-[11px] font-bold uppercase tracking-[0.12em] text-amber-700 dark:text-card-peach"
+            <AnimatePresence initial={false}>
+              {pinnedNotes.length > 0 && (
+                <motion.section
+                  key="pinned-section"
+                  layout="position"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6, transition: { duration: 0.15 } }}
+                  transition={SPRING_GENTLE}
+                  className="flex flex-col gap-2.5"
+                  aria-labelledby="pinned-heading"
                 >
-                  Pinned
-                </h2>
-                {isGridView ? (
-                  <div
-                    className={
-                      compactCols
-                        ? 'grid grid-cols-1 xl:grid-cols-2 gap-3'
-                        : 'grid grid-cols-1 min-[480px]:grid-cols-2 lg:grid-cols-3 gap-3'
-                    }
+                  <h2
+                    id="pinned-heading"
+                    className="px-1 text-[11px] font-bold uppercase tracking-[0.12em] text-amber-700 dark:text-card-peach"
                   >
-                    {pinnedNotes.map((note) => (
-                      <NoteCard
-                        key={note.id}
-                        note={note}
-                        variant="pastel-pinned"
-                        isSelected={selectedNoteId === note.id}
-                        onSelect={setSelectedNoteId}
-                        onTogglePin={handleTogglePin}
-                        onToggleCheckItem={handleToggleCheckItemOnCard}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-[2px]">
-                    {pinnedNotes.map((note, idx) => (
-                      <NoteCard
-                        key={note.id}
-                        note={note}
-                        variant="list"
-                        radiusClass={groupedRowRadius(idx, pinnedNotes.length)}
-                        isSelected={selectedNoteId === note.id}
-                        onSelect={setSelectedNoteId}
-                        onTogglePin={handleTogglePin}
-                      />
-                    ))}
-                  </div>
-                )}
-              </section>
-            )}
+                    Pinned
+                  </h2>
+                  {isGridView ? (
+                    <div
+                      className={
+                        compactCols
+                          ? 'grid grid-cols-1 xl:grid-cols-2 gap-3'
+                          : 'grid grid-cols-1 min-[480px]:grid-cols-2 lg:grid-cols-3 gap-3'
+                      }
+                    >
+                      <AnimatePresence mode="popLayout">
+                        {pinnedNotes.map((note, idx) => (
+                          <NoteCard
+                            key={note.id}
+                            note={note}
+                            index={idx}
+                            variant="pastel-pinned"
+                            isSelected={selectedNoteId === note.id}
+                            onSelect={setSelectedNoteId}
+                            onTogglePin={handleTogglePin}
+                            onToggleCheckItem={handleToggleCheckItemOnCard}
+                          />
+                        ))}
+                      </AnimatePresence>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-[2px]">
+                      <AnimatePresence mode="popLayout">
+                        {pinnedNotes.map((note, idx) => (
+                          <NoteCard
+                            key={note.id}
+                            note={note}
+                            index={idx}
+                            variant="list"
+                            radiusClass={groupedRowRadius(idx, pinnedNotes.length)}
+                            isSelected={selectedNoteId === note.id}
+                            onSelect={setSelectedNoteId}
+                            onTogglePin={handleTogglePin}
+                          />
+                        ))}
+                      </AnimatePresence>
+                    </div>
+                  )}
+                </motion.section>
+              )}
+            </AnimatePresence>
 
             {/* Other Notes */}
-            {otherNotes.length > 0 && (
-              <section className="flex flex-col gap-2.5" aria-labelledby="other-notes-heading">
-                {pinnedNotes.length > 0 && (
-                  <h2
-                    id="other-notes-heading"
-                    className="px-1 text-[11px] font-bold uppercase tracking-[0.12em] text-light-on-surface-variant dark:text-dark-on-surface-variant"
-                  >
-                    Others
-                  </h2>
-                )}
-                {isGridView ? (
-                  <div
-                    className={
-                      compactCols
-                        ? 'grid grid-cols-1 xl:grid-cols-2 gap-3'
-                        : 'grid grid-cols-1 min-[480px]:grid-cols-2 lg:grid-cols-3 gap-3'
-                    }
-                  >
-                    {otherNotes.map((note) => (
-                      <NoteCard
-                        key={note.id}
-                        note={note}
-                        variant="tonal-bento"
-                        isSelected={selectedNoteId === note.id}
-                        onSelect={setSelectedNoteId}
-                        onTogglePin={handleTogglePin}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-[2px]">
-                    {otherNotes.map((note, idx) => (
-                      <NoteCard
-                        key={note.id}
-                        note={note}
-                        variant="list"
-                        radiusClass={groupedRowRadius(idx, otherNotes.length)}
-                        isSelected={selectedNoteId === note.id}
-                        onSelect={setSelectedNoteId}
-                        onTogglePin={handleTogglePin}
-                      />
-                    ))}
-                  </div>
-                )}
-              </section>
-            )}
-          </>
+            <AnimatePresence initial={false}>
+              {otherNotes.length > 0 && (
+                <motion.section
+                  key="other-section"
+                  layout="position"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6, transition: { duration: 0.15 } }}
+                  transition={SPRING_GENTLE}
+                  className="flex flex-col gap-2.5"
+                  aria-labelledby="other-notes-heading"
+                >
+                  {pinnedNotes.length > 0 && (
+                    <h2
+                      id="other-notes-heading"
+                      className="px-1 text-[11px] font-bold uppercase tracking-[0.12em] text-light-on-surface-variant dark:text-dark-on-surface-variant"
+                    >
+                      Others
+                    </h2>
+                  )}
+                  {isGridView ? (
+                    <div
+                      className={
+                        compactCols
+                          ? 'grid grid-cols-1 xl:grid-cols-2 gap-3'
+                          : 'grid grid-cols-1 min-[480px]:grid-cols-2 lg:grid-cols-3 gap-3'
+                      }
+                    >
+                      <AnimatePresence mode="popLayout">
+                        {otherNotes.map((note, idx) => (
+                          <NoteCard
+                            key={note.id}
+                            note={note}
+                            index={idx}
+                            variant="tonal-bento"
+                            isSelected={selectedNoteId === note.id}
+                            onSelect={setSelectedNoteId}
+                            onTogglePin={handleTogglePin}
+                          />
+                        ))}
+                      </AnimatePresence>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-[2px]">
+                      <AnimatePresence mode="popLayout">
+                        {otherNotes.map((note, idx) => (
+                          <NoteCard
+                            key={note.id}
+                            note={note}
+                            index={idx}
+                            variant="list"
+                            radiusClass={groupedRowRadius(idx, otherNotes.length)}
+                            isSelected={selectedNoteId === note.id}
+                            onSelect={setSelectedNoteId}
+                            onTogglePin={handleTogglePin}
+                          />
+                        ))}
+                      </AnimatePresence>
+                    </div>
+                  )}
+                </motion.section>
+              )}
+            </AnimatePresence>
+          </LayoutGroup>
         )}
       </div>
     </div>
   );
 
+  const mainScreenKey = isSettingsOpen
+    ? 'settings'
+    : isSplitView
+      ? 'split'
+      : selectedNote
+        ? `editor-${selectedNote.id}`
+        : 'feed';
+
   return (
-    <div className="flex h-[100dvh] w-full flex-col bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface transition-colors duration-150">
-      <div className="flex flex-1 min-h-0">
-        {/* Desktop Collapsible Sidebar (md+) */}
-        <div className="hidden md:block shrink-0" data-browser-chrome>
-          {renderSidebar('desktop')}
-        </div>
-
-        {/* Mobile Slide-Over Sidebar Drawer (<md) */}
-        {mobileNavOpen && (
-          <div className="fixed inset-0 z-50 md:hidden">
-            <button
-              type="button"
-              aria-label="Close navigation"
-              onClick={() => setMobileNavOpen(false)}
-              className="absolute inset-0 bg-black/55 backdrop-blur-[1px] cursor-default"
-            />
-            <div className="absolute left-0 top-0 bottom-0">{renderSidebar('drawer')}</div>
+    <MotionConfig reducedMotion="user">
+      <div className="flex h-[100dvh] w-full flex-col bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface">
+        <div className="flex flex-1 min-h-0">
+          {/* Desktop Collapsible Sidebar (md+) */}
+          <div className="hidden md:block shrink-0" data-browser-chrome>
+            {renderSidebar('desktop')}
           </div>
-        )}
 
-        {/* Main Workspace Column */}
-        <div className="relative flex flex-1 min-w-0 flex-col bg-light-surface dark:bg-dark-surface overflow-hidden">
-          <ScallopedWatermark className="-top-8 -right-10 w-52 h-52 z-0" />
+          {/* Mobile Slide-Over Sidebar Drawer (<md) with swipe-to-close */}
+          <AnimatePresence>
+            {mobileNavOpen && (
+              <div className="fixed inset-0 z-50 md:hidden">
+                <motion.button
+                  type="button"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={BACKDROP_TRANSITION}
+                  aria-label="Close navigation"
+                  onClick={() => setMobileNavOpen(false)}
+                  className="absolute inset-0 bg-black/55 backdrop-blur-[1.5px] cursor-default"
+                />
+                <motion.div
+                  initial={{ x: '-100%' }}
+                  animate={{ x: 0 }}
+                  exit={{
+                    x: '-100%',
+                    transition: { duration: 0.22, ease: M3_EMPHASIZED_ACCEL },
+                  }}
+                  transition={{ duration: 0.32, ease: M3_EMPHASIZED_DECEL }}
+                  drag="x"
+                  dragConstraints={{ left: -340, right: 0 }}
+                  dragElastic={{ left: 0.1, right: 0.04 }}
+                  onDragEnd={handleDrawerDragEnd}
+                  className="absolute left-0 top-0 bottom-0"
+                >
+                  {renderSidebar('drawer')}
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>
 
-          {/* Mobile Search Header (hidden inside editor & settings, exact MailShell pattern) */}
-          {!selectedNote && !isSettingsOpen && (
-            <div
-              data-browser-chrome
-              className="relative z-10 flex md:hidden items-center gap-2 px-4 pt-3 pb-1.5 shrink-0"
-            >
-              <button
-                type="button"
-                onClick={() => setMobileNavOpen(true)}
-                aria-label="Open sidebar"
-                className="relative inline-flex items-center justify-center w-10 h-10 shrink-0 text-light-on-surface dark:text-dark-on-surface hover:opacity-85 transition-opacity cursor-pointer"
+          {/* Main Workspace Column */}
+          <div className="relative flex flex-1 min-w-0 flex-col bg-light-surface dark:bg-dark-surface overflow-hidden">
+            <ScallopedWatermark className="-top-8 -right-10 w-52 h-52 z-0" />
+
+            {/* Mobile Search Header (hidden inside editor & settings, exact MailShell pattern) */}
+            {!selectedNote && !isSettingsOpen && (
+              <div
+                data-browser-chrome
+                className="relative z-10 flex md:hidden items-center gap-2 px-4 pt-3 pb-1.5 shrink-0"
               >
-                <ScallopedBadge className="absolute inset-0 w-full h-full text-light-surface-container-high dark:text-dark-surface-container-high" />
-                <Menu className="relative z-10 w-5 h-5" strokeWidth={1.9} />
-              </button>
-
-              <div className="flex-1 min-w-0 flex items-center gap-2.5 h-11 px-4 rounded-full bg-light-surface-container dark:bg-dark-surface-container focus-within:ring-2 focus-within:ring-light-primary dark:focus-within:ring-dark-primary transition-shadow">
-                <Search
-                  className="w-4 h-4 text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0"
-                  strokeWidth={1.9}
-                />
-                <input
-                  type="search"
-                  aria-label="Search notes"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') setSearchQuery('');
-                  }}
-                  placeholder="Search notes"
-                  className="flex-1 min-w-0 bg-transparent outline-none text-[14px] text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    aria-label="Clear search"
-                    className="p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-light-on-surface-variant dark:text-dark-on-surface-variant cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-
-              <AccountAvatarButton
-                account={account}
-                accountCount={accountCount}
-                syncState={syncState}
-                compact
-                onOpen={openAccountSheet}
-              />
-            </div>
-          )}
-
-          {/* Desktop Header Bar (hidden inside Settings) */}
-          {!isSettingsOpen && (
-            <div
-              data-browser-chrome
-              className="relative z-10 hidden md:flex items-center justify-between gap-3 px-6 pt-3 pb-2 shrink-0"
-            >
-              <div className="flex-1 min-w-0 max-w-xl flex items-center gap-2.5 h-11 px-4 rounded-full bg-light-surface-container dark:bg-dark-surface-container focus-within:ring-2 focus-within:ring-light-primary dark:focus-within:ring-dark-primary transition-shadow">
-                <Search
-                  className="w-4 h-4 text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0"
-                  strokeWidth={1.9}
-                />
-                <input
-                  ref={searchInputRef}
-                  type="search"
-                  aria-label="Search notes"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') setSearchQuery('');
-                  }}
-                  placeholder="Search notes"
-                  className="flex-1 min-w-0 bg-transparent outline-none text-[14px] text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    aria-label="Clear search"
-                    className="p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-light-on-surface-variant dark:text-dark-on-surface-variant cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
+                <motion.button
                   type="button"
-                  onClick={() => setIsGridView((v) => !v)}
-                  aria-label={isGridView ? 'Switch to list view' : 'Switch to grid view'}
-                  title={isGridView ? 'List view' : 'Grid view'}
-                  className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors cursor-pointer"
+                  whileTap={{ scale: 0.88 }}
+                  transition={SPRING_BOUNCY}
+                  onClick={() => setMobileNavOpen(true)}
+                  aria-label="Open sidebar"
+                  className="scallop-btn relative inline-flex items-center justify-center w-10 h-10 shrink-0 text-light-on-surface dark:text-dark-on-surface cursor-pointer"
                 >
-                  {isGridView ? <List className="w-4 h-4" /> : <LayoutGrid className="w-4 h-4" />}
-                </button>
+                  <ScallopedBadge className="scallop-bg absolute inset-0 w-full h-full text-light-surface-container-high dark:text-dark-surface-container-high" />
+                  <Menu className="relative z-10 w-5 h-5" strokeWidth={1.9} />
+                </motion.button>
 
-                <button
-                  type="button"
-                  onClick={() => setIsSplitView((v) => !v)}
-                  aria-label={isSplitView ? 'Close split view' : 'Open split view'}
-                  title={isSplitView ? 'Single-pane view' : 'Split editor pane'}
-                  className={`hidden lg:inline-flex items-center justify-center w-10 h-10 rounded-full transition-colors cursor-pointer ${
-                    isSplitView
-                      ? 'bg-light-primary-container dark:bg-dark-primary-container text-white'
-                      : 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
-                  }`}
-                >
-                  <Columns2 className="w-4 h-4" />
-                </button>
+                <div className="flex-1 min-w-0 flex items-center gap-2.5 h-11 px-4 rounded-full bg-light-surface-container dark:bg-dark-surface-container focus-within:bg-light-surface-container-lowest dark:focus-within:bg-dark-surface-container-high focus-within:ring-2 focus-within:ring-light-primary dark:focus-within:ring-dark-primary focus-within:shadow-sm transition-all duration-200">
+                  <Search
+                    className="w-4 h-4 text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0"
+                    strokeWidth={1.9}
+                  />
+                  <input
+                    type="search"
+                    aria-label="Search notes"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') setSearchQuery('');
+                    }}
+                    placeholder="Search notes"
+                    className="flex-1 min-w-0 bg-transparent outline-none text-[14px] text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant"
+                  />
+                  <AnimatePresence>
+                    {searchQuery && (
+                      <motion.button
+                        type="button"
+                        initial={{ scale: 0.6, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        exit={{ scale: 0.6, opacity: 0 }}
+                        whileTap={{ scale: 0.84 }}
+                        transition={SPRING_SNAPPY}
+                        onClick={() => setSearchQuery('')}
+                        aria-label="Clear search"
+                        className="p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-light-on-surface-variant dark:text-dark-on-surface-variant cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </motion.button>
+                    )}
+                  </AnimatePresence>
+                </div>
 
                 <AccountAvatarButton
                   account={account}
@@ -1317,58 +1402,228 @@ export default function App() {
                   onOpen={openAccountSheet}
                 />
               </div>
-            </div>
-          )}
+            )}
 
-          {/* Main Content Area */}
-          <main className="relative z-10 flex flex-1 min-h-0 flex-col overflow-hidden">
-            {isSettingsOpen ? (
-              <SettingsView
-                onBack={() => setIsSettingsOpen(false)}
-                account={account}
-                accountCount={accountCount}
-                accountUrl={accountUrl}
-                syncState={syncState}
-                lastSyncedAt={lastSyncedAt}
-                syncError={syncError}
-                syncPrefs={syncPrefs}
-                quota={quota}
-                trashCount={counts.trash}
-                isDarkMode={isDarkMode}
-                isGridView={isGridView}
-                isSplitView={isSplitView}
-                onToggleTheme={() => setIsDarkMode((v) => !v)}
-                onToggleGridView={() => setIsGridView((v) => !v)}
-                onToggleSplitView={() => setIsSplitView((v) => !v)}
-                onSignIn={handleSignIn}
-                onSignOut={() =>
-                  void (sessionInfo?.activeId
-                    ? handleSignOutSlot(sessionInfo.activeId)
-                    : handleSignOutAll())
-                }
-                onOpenAccountSheet={openAccountSheet}
-                onSyncNow={() => void handleSyncNow()}
-                onUpdateSyncPrefs={(patch) => void handleUpdateSyncPrefs(patch)}
-                onExportAllNotes={handleExportAllNotes}
-                onImportNotes={handleImportNotes}
-                onEmptyTrash={() => void handleEmptyTrash()}
-                onResetSampleNotes={handleResetSampleNotes}
-              />
-            ) : isSplitView ? (
-              <div className="flex h-full w-full min-h-0 flex-1 overflow-hidden">
-                <div
-                  className={`h-full min-h-0 w-full lg:w-[42%] xl:w-[44%] flex flex-col overflow-hidden lg:border-r lg:border-light-outline-variant/50 lg:dark:border-dark-outline-variant/40 ${
-                    selectedNote ? 'hidden lg:flex' : 'flex'
-                  }`}
-                >
-                  {notesFeed(true)}
+            {/* Desktop Header Bar (hidden inside Settings) */}
+            {!isSettingsOpen && (
+              <div
+                data-browser-chrome
+                className="relative z-10 hidden md:flex items-center justify-between gap-3 px-6 pt-3 pb-2 shrink-0"
+              >
+                <div className="flex-1 min-w-0 max-w-xl flex items-center gap-2.5 h-11 px-4 rounded-full bg-light-surface-container dark:bg-dark-surface-container focus-within:bg-light-surface-container-lowest dark:focus-within:bg-dark-surface-container-high focus-within:ring-2 focus-within:ring-light-primary dark:focus-within:ring-dark-primary focus-within:shadow-sm transition-all duration-200">
+                  <Search
+                    className="w-4 h-4 text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0"
+                    strokeWidth={1.9}
+                  />
+                  <input
+                    ref={searchInputRef}
+                    type="search"
+                    aria-label="Search notes"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') setSearchQuery('');
+                    }}
+                    placeholder="Search notes"
+                    className="flex-1 min-w-0 bg-transparent outline-none text-[14px] text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant"
+                  />
+                  <AnimatePresence>
+                    {searchQuery && (
+                      <motion.button
+                        type="button"
+                        initial={{ scale: 0.6, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        exit={{ scale: 0.6, opacity: 0 }}
+                        whileTap={{ scale: 0.84 }}
+                        transition={SPRING_SNAPPY}
+                        onClick={() => setSearchQuery('')}
+                        aria-label="Clear search"
+                        className="p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-light-on-surface-variant dark:text-dark-on-surface-variant cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </motion.button>
+                    )}
+                  </AnimatePresence>
                 </div>
-                <div
-                  className={`h-full min-h-0 flex-1 flex-col overflow-hidden ${
-                    selectedNote ? 'flex' : 'hidden lg:flex'
-                  }`}
-                >
-                  {selectedNote ? (
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.88 }}
+                    transition={SPRING_SNAPPY}
+                    onClick={() => setIsGridView((v) => !v)}
+                    aria-label={isGridView ? 'Switch to list view' : 'Switch to grid view'}
+                    title={isGridView ? 'List view' : 'Grid view'}
+                    className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition-colors cursor-pointer"
+                  >
+                    <AnimatePresence mode="wait" initial={false}>
+                      <motion.span
+                        key={isGridView ? 'list' : 'grid'}
+                        initial={{ scale: 0.6, rotate: -30, opacity: 0 }}
+                        animate={{ scale: 1, rotate: 0, opacity: 1 }}
+                        exit={{ scale: 0.6, rotate: 30, opacity: 0 }}
+                        transition={{ duration: 0.16, ease: M3_EMPHASIZED }}
+                        className="inline-flex"
+                      >
+                        {isGridView ? (
+                          <List className="w-4 h-4" />
+                        ) : (
+                          <LayoutGrid className="w-4 h-4" />
+                        )}
+                      </motion.span>
+                    </AnimatePresence>
+                  </motion.button>
+
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.88 }}
+                    transition={SPRING_SNAPPY}
+                    onClick={() => setIsSplitView((v) => !v)}
+                    aria-label={isSplitView ? 'Close split view' : 'Open split view'}
+                    title={isSplitView ? 'Single-pane view' : 'Split editor pane'}
+                    className={`hidden lg:inline-flex items-center justify-center w-10 h-10 rounded-full transition-colors duration-200 cursor-pointer ${
+                      isSplitView
+                        ? 'bg-light-primary-container dark:bg-dark-primary-container text-white shadow-sm'
+                        : 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high'
+                    }`}
+                  >
+                    <Columns2 className="w-4 h-4" />
+                  </motion.button>
+
+                  <AccountAvatarButton
+                    account={account}
+                    accountCount={accountCount}
+                    syncState={syncState}
+                    compact
+                    onOpen={openAccountSheet}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Main Content Area with Google M3 Shared-Axis / Container transitions */}
+            <main className="relative z-10 flex flex-1 min-h-0 flex-col overflow-hidden">
+              <AnimatePresence mode="wait" initial={false}>
+                {isSettingsOpen ? (
+                  <motion.div
+                    key={mainScreenKey}
+                    initial={{ opacity: 0, y: 16, scale: 0.985 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 10, scale: 0.99, transition: { duration: 0.15 } }}
+                    transition={SCREEN_TRANSITION}
+                    className="flex h-full min-h-0 flex-1 flex-col overflow-hidden"
+                  >
+                    <SettingsView
+                      onBack={() => setIsSettingsOpen(false)}
+                      account={account}
+                      accountCount={accountCount}
+                      accountUrl={accountUrl}
+                      syncState={syncState}
+                      lastSyncedAt={lastSyncedAt}
+                      syncError={syncError}
+                      syncPrefs={syncPrefs}
+                      quota={quota}
+                      trashCount={counts.trash}
+                      isDarkMode={isDarkMode}
+                      isGridView={isGridView}
+                      isSplitView={isSplitView}
+                      onToggleTheme={() => setIsDarkMode((v) => !v)}
+                      onToggleGridView={() => setIsGridView((v) => !v)}
+                      onToggleSplitView={() => setIsSplitView((v) => !v)}
+                      onSignIn={handleSignIn}
+                      onSignOut={() =>
+                        void (sessionInfo?.activeId
+                          ? handleSignOutSlot(sessionInfo.activeId)
+                          : handleSignOutAll())
+                      }
+                      onOpenAccountSheet={openAccountSheet}
+                      onSyncNow={() => void handleSyncNow()}
+                      onUpdateSyncPrefs={(patch) => void handleUpdateSyncPrefs(patch)}
+                      onExportAllNotes={handleExportAllNotes}
+                      onImportNotes={handleImportNotes}
+                      onEmptyTrash={() => void handleEmptyTrash()}
+                      onResetSampleNotes={handleResetSampleNotes}
+                    />
+                  </motion.div>
+                ) : isSplitView ? (
+                  <motion.div
+                    key={mainScreenKey}
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0, transition: { duration: 0.14 } }}
+                    transition={{ duration: 0.2, ease: M3_EMPHASIZED }}
+                    className="flex h-full w-full min-h-0 flex-1 overflow-hidden"
+                  >
+                    <div
+                      className={`h-full min-h-0 w-full lg:w-[42%] xl:w-[44%] flex flex-col overflow-hidden lg:border-r lg:border-light-outline-variant/50 lg:dark:border-dark-outline-variant/40 ${
+                        selectedNote ? 'hidden lg:flex' : 'flex'
+                      }`}
+                    >
+                      {notesFeed(true)}
+                    </div>
+                    <div
+                      className={`h-full min-h-0 flex-1 flex-col overflow-hidden ${
+                        selectedNote ? 'flex' : 'hidden lg:flex'
+                      }`}
+                    >
+                      <AnimatePresence mode="wait" initial={false}>
+                        {selectedNote ? (
+                          <motion.div
+                            key={selectedNote.id}
+                            initial={{ opacity: 0, y: 10 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -6, transition: { duration: 0.12 } }}
+                            transition={{ duration: 0.22, ease: M3_EMPHASIZED_DECEL }}
+                            className="flex h-full min-h-0 flex-1 flex-col overflow-hidden"
+                          >
+                            <NoteEditor
+                              note={selectedNote}
+                              showBackButton
+                              onBack={() => setSelectedNoteId(null)}
+                              onUpdateNote={handleUpdateNote}
+                              onDeleteNote={handleDeleteNote}
+                              onRestoreNote={handleRestoreNote}
+                              onDuplicateNote={handleDuplicateNote}
+                              onOpenVoiceModal={() => setIsVoiceModalOpen(true)}
+                              onShowToast={showToast}
+                            />
+                          </motion.div>
+                        ) : (
+                          <motion.div
+                            key="split-placeholder"
+                            initial={{ opacity: 0, scale: 0.96 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={{ opacity: 0, transition: { duration: 0.12 } }}
+                            transition={SCREEN_TRANSITION}
+                            className="flex h-full select-none flex-col items-center justify-center gap-2 p-6 text-center text-light-on-surface-variant dark:text-dark-on-surface-variant"
+                          >
+                            <span className="relative w-12 h-12 flex items-center justify-center mb-1">
+                              <ScallopedBadge className="absolute inset-0 w-full h-full text-card-purple" />
+                              <StickyNote className="relative z-10 w-5 h-5 text-on-card-purple" />
+                            </span>
+                            <p className="text-sm font-semibold text-light-on-surface dark:text-dark-on-surface">
+                              Select a note to edit
+                            </p>
+                            <p className="text-xs">Or press N to start a new one.</p>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  </motion.div>
+                ) : selectedNote ? (
+                  <motion.div
+                    key={mainScreenKey}
+                    initial={{ opacity: 0, scale: 0.965, y: 14 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{
+                      opacity: 0,
+                      scale: 0.975,
+                      y: 8,
+                      transition: { duration: 0.15, ease: M3_EMPHASIZED_ACCEL },
+                    }}
+                    transition={SCREEN_TRANSITION}
+                    className="flex h-full min-h-0 flex-1 flex-col overflow-hidden"
+                  >
                     <NoteEditor
                       note={selectedNote}
                       showBackButton
@@ -1380,98 +1635,114 @@ export default function App() {
                       onOpenVoiceModal={() => setIsVoiceModalOpen(true)}
                       onShowToast={showToast}
                     />
-                  ) : (
-                    <div className="flex h-full select-none flex-col items-center justify-center gap-2 p-6 text-center text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                      <span className="relative w-12 h-12 flex items-center justify-center mb-1">
-                        <ScallopedBadge className="absolute inset-0 w-full h-full text-card-purple" />
-                        <StickyNote className="relative z-10 w-5 h-5 text-on-card-purple" />
-                      </span>
-                      <p className="text-sm font-semibold text-light-on-surface dark:text-dark-on-surface">
-                        Select a note to edit
-                      </p>
-                      <p className="text-xs">Or press N to start a new one.</p>
-                    </div>
-                  )}
-                </div>
-              </div>
-            ) : selectedNote ? (
-              <NoteEditor
-                note={selectedNote}
-                showBackButton
-                onBack={() => setSelectedNoteId(null)}
-                onUpdateNote={handleUpdateNote}
-                onDeleteNote={handleDeleteNote}
-                onRestoreNote={handleRestoreNote}
-                onDuplicateNote={handleDuplicateNote}
-                onOpenVoiceModal={() => setIsVoiceModalOpen(true)}
-                onShowToast={showToast}
-              />
-            ) : (
-              notesFeed(false)
-            )}
-          </main>
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key={mainScreenKey}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.985, transition: { duration: 0.13 } }}
+                    transition={SCREEN_TRANSITION}
+                    className="flex h-full min-h-0 flex-1 flex-col overflow-hidden"
+                  >
+                    {notesFeed(false)}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </main>
 
-          {/* Mobile Floating New Note Pill (no bottom navigation bar — matches Bansify Mail) */}
-          {!selectedNote && !isSettingsOpen && activeFilter !== 'Trash' && (
-            <div className="md:hidden fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-4 z-20">
-              <button
-                type="button"
-                onClick={handleCreateNote}
-                className="inline-flex items-center gap-2 px-5 py-3.5 rounded-full bg-card-mint text-on-card-mint font-semibold shadow-lg hover:opacity-95 active:scale-[0.98] transition-all cursor-pointer"
-              >
-                <Plus className="w-4 h-4" strokeWidth={2.4} />
-                <span className="text-[14px]">New note</span>
-              </button>
-            </div>
+            {/* Mobile Floating New Note Pill FAB (Google M3 Expressive spring entrance) */}
+            <AnimatePresence>
+              {!selectedNote && !isSettingsOpen && activeFilter !== 'Trash' && (
+                <motion.div
+                  key="mobile-fab"
+                  initial={{ opacity: 0, scale: 0.78, y: 24 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.8, y: 18, transition: { duration: 0.15 } }}
+                  transition={SPRING_BOUNCY}
+                  className="md:hidden fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-4 z-20"
+                >
+                  <motion.button
+                    type="button"
+                    whileHover={{ scale: 1.04 }}
+                    whileTap={{ scale: 0.91 }}
+                    transition={SPRING_BOUNCY}
+                    onPointerDown={spawnRipple}
+                    onClick={handleCreateNote}
+                    className="group m3-ripple inline-flex items-center gap-2 px-5 py-3.5 rounded-full bg-card-mint text-on-card-mint font-semibold shadow-lg hover:shadow-xl transition-shadow cursor-pointer"
+                  >
+                    <Plus
+                      className="relative z-10 w-4 h-4 transition-transform duration-300 group-hover:rotate-90"
+                      strokeWidth={2.4}
+                    />
+                    <span className="relative z-10 text-[14px]">New note</span>
+                  </motion.button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        </div>
+
+        {/* Offline Banner */}
+        <AnimatePresence>
+          {isOffline && (
+            <motion.div
+              key="offline-banner"
+              initial={{ opacity: 0, y: -24, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -20, scale: 0.94, transition: { duration: 0.16 } }}
+              transition={SPRING_SNAPPY}
+              role="status"
+              className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-2rem)] max-w-sm px-4 py-2 rounded-full bg-card-peach text-on-card-peach text-xs font-semibold shadow-lg flex items-center justify-center gap-2 text-center"
+            >
+              <WifiOff className="w-3.5 h-3.5 shrink-0" />
+              <span>Offline — notes saved locally</span>
+            </motion.div>
           )}
-        </div>
+        </AnimatePresence>
+
+        {/* Shared Bansify Account Sheet (identical to Bansify Mail) */}
+        <AccountSheet
+          isOpen={accountSheetOpen}
+          anchorEl={accountAnchor}
+          account={account}
+          sessionInfo={sessionInfo}
+          theme={theme}
+          onClose={() => setAccountSheetOpen(false)}
+          onSignIn={handleSignIn}
+          onSwitchAccount={handleSwitchAccount}
+          onSignOutSlot={handleSignOutSlot}
+          onSignOutAll={handleSignOutAll}
+          onToggleTheme={() => setIsDarkMode((v) => !v)}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onError={showToast}
+        />
+
+        {/* Voice Note Modal */}
+        <VoiceRecorderModal
+          isOpen={isVoiceModalOpen}
+          onClose={() => setIsVoiceModalOpen(false)}
+          onSaveVoiceMemo={handleSaveVoiceMemo}
+        />
+
+        {/* Animated Google-style Snackbar Toast */}
+        <AnimatePresence>
+          {toastMessage && (
+            <motion.div
+              key={toastMessage}
+              initial={{ opacity: 0, y: 24, scale: 0.92 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 16, scale: 0.94, transition: { duration: 0.16 } }}
+              transition={SPRING_SNAPPY}
+              role="status"
+              className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-light-inverse-surface dark:bg-dark-inverse-surface text-light-inverse-on-surface dark:text-dark-inverse-on-surface text-xs font-semibold shadow-xl flex items-center gap-2 whitespace-nowrap"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5 text-card-mint dark:text-emerald-600 shrink-0" />
+              <span>{toastMessage}</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
-
-      {/* Offline Banner */}
-      {isOffline && (
-        <div
-          role="status"
-          className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-2rem)] max-w-sm px-4 py-2 rounded-full bg-card-peach text-on-card-peach text-xs font-semibold shadow-lg flex items-center justify-center gap-2 text-center animate-fade-in"
-        >
-          <WifiOff className="w-3.5 h-3.5 shrink-0" />
-          <span>Offline — notes saved locally</span>
-        </div>
-      )}
-
-      {/* Shared Bansify Account Sheet (identical to Bansify Mail) */}
-      <AccountSheet
-        isOpen={accountSheetOpen}
-        anchorEl={accountAnchor}
-        account={account}
-        sessionInfo={sessionInfo}
-        theme={theme}
-        onClose={() => setAccountSheetOpen(false)}
-        onSignIn={handleSignIn}
-        onSwitchAccount={handleSwitchAccount}
-        onSignOutSlot={handleSignOutSlot}
-        onSignOutAll={handleSignOutAll}
-        onToggleTheme={() => setIsDarkMode((v) => !v)}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-        onError={showToast}
-      />
-
-      {/* Voice Note Modal */}
-      <VoiceRecorderModal
-        isOpen={isVoiceModalOpen}
-        onClose={() => setIsVoiceModalOpen(false)}
-        onSaveVoiceMemo={handleSaveVoiceMemo}
-      />
-
-      {/* Toast */}
-      {toastMessage && (
-        <div
-          role="status"
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-light-inverse-surface dark:bg-dark-inverse-surface text-light-inverse-on-surface dark:text-dark-inverse-on-surface text-xs font-semibold shadow-xl flex items-center gap-2 animate-fade-in"
-        >
-          <CheckCircle2 className="w-3.5 h-3.5 text-card-mint dark:text-emerald-600 shrink-0" />
-          <span>{toastMessage}</span>
-        </div>
-      )}
-    </div>
+    </MotionConfig>
   );
 }
