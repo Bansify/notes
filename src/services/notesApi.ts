@@ -17,16 +17,39 @@ import type { Note } from '../types';
 import { getAccessToken } from './oauth';
 import { authUserHeaders } from './authuser';
 
+// The browser prefers same-origin /api. When Notes is deployed on a host where
+// Pages cannot route /api to the Worker (the SPA shell answers everything with
+// 200 + text/html), every JSON call silently broke — session included — which
+// is exactly how "Cannot read properties of undefined (reading 'username')"
+// happened. So the client detects a non-JSON /api answer at runtime and falls
+// back to the Worker's custom domain ONCE per page load, then remembers it.
+const PRODUCTION_FALLBACK_BASE = 'https://api.notes.bansify.com';
+
 function resolveApiBase(): string {
   const fromEnv = (import.meta.env.VITE_API_BASE as string | undefined)?.trim();
   if (fromEnv) return fromEnv.replace(/\/+$/, '');
   const host = window.location.hostname;
   if (host === 'localhost' || host === '127.0.0.1') return '/api';
   if (host.endsWith('.bansify.com')) return '/api';
-  return 'https://api.notes.bansify.com';
+  return PRODUCTION_FALLBACK_BASE;
 }
 
 export const API_BASE = resolveApiBase();
+
+/** Set once the runtime fallback kicks in; never points back. */
+let effectiveBase: string | null = null;
+
+function isJsonResponse(res: Response): boolean {
+  return (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+}
+
+async function doFetch(base: string, path: string, init: RequestInit, headers: Record<string, string>): Promise<Response> {
+  return fetch(`${base}${path}`, {
+    ...init,
+    headers,
+    credentials: 'include',
+  });
+}
 
 export class NotesApiError extends Error {
   status: number;
@@ -49,6 +72,34 @@ interface ErrorPayload {
   signinUrl?: string;
 }
 
+/**
+ * One fetch with transparent fallback: if the same-origin /api answers with
+ * anything that is not JSON (i.e. the Pages SPA shell), retry against the
+ * Worker's custom domain and remember the working base for this page load.
+ */
+async function fetchWithRuntimeFallback(
+  path: string,
+  init: RequestInit,
+  headers: Record<string, string>,
+): Promise<Response> {
+  const base = effectiveBase ?? API_BASE;
+  const response = await doFetch(base, path, init, headers);
+
+  if (
+    base === '/api' &&
+    !isJsonResponse(response) &&
+    typeof window !== 'undefined' &&
+    window.location.hostname.endsWith('.bansify.com')
+  ) {
+    const retry = await doFetch(PRODUCTION_FALLBACK_BASE, path, init, headers);
+    if (isJsonResponse(retry)) {
+      effectiveBase = PRODUCTION_FALLBACK_BASE;
+    }
+    return retry;
+  }
+  return response;
+}
+
 async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const token = await getAccessToken().catch(() => null);
   const headers: Record<string, string> = {
@@ -58,11 +109,7 @@ async function apiFetch(path: string, init: RequestInit = {}): Promise<Response>
   };
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers,
-    credentials: 'include',
-  });
+  const response = await fetchWithRuntimeFallback(path, init, headers);
 
   if (response.status === 401) {
     const payload = (await response.json().catch(() => ({}))) as ErrorPayload;
@@ -76,7 +123,7 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
 }
 
 function throwIfFailed(response: Response, payload: Record<string, unknown>, fallback: string): void {
-  if (!response.ok || payload.ok === false) {
+  if (!response.ok || payload.ok !== true) {
     const err = payload as ErrorPayload;
     throw new NotesApiError(response.status, err.error || fallback, err.signinUrl);
   }
@@ -147,6 +194,13 @@ export async function getSessionIdentity(signal?: AbortSignal): Promise<SessionI
   const response = await apiFetch('/session?meta=0', { signal });
   const payload = await readJson(response);
   throwIfFailed(response, payload, 'session_failed');
+  // Never trust the shape blindly: a foreign payload (e.g. an HTML error page
+  // served as 200 somewhere) must surface as a clean "not signed in", not a
+  // TypeError deep in the app.
+  const user = payload.user as Record<string, unknown> | undefined;
+  if (!user || typeof user.username !== 'string' || user.username.trim() === '') {
+    throw new NotesApiError(response.status, 'session_unexpected_response');
+  }
   return payload as unknown as SessionInfo;
 }
 
@@ -155,6 +209,9 @@ export async function getSessionMeta(signal?: AbortSignal): Promise<SessionMeta>
   const response = await apiFetch('/session/meta', { signal });
   const payload = await readJson(response);
   throwIfFailed(response, payload, 'session_meta_failed');
+  if (!payload.settings || !payload.counts) {
+    throw new NotesApiError(response.status, 'session_meta_failed');
+  }
   return payload as unknown as SessionMeta;
 }
 

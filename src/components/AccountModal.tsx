@@ -106,7 +106,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       aria-modal="true"
       aria-labelledby="account-modal-title"
     >
-      <div className="relative w-full max-w-md rounded-[28px] bg-light-surface-container-low dark:bg-dark-surface-container p-6 text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant/40 dark:border-dark-outline-variant/50 shadow-2xl overflow-hidden">
+      <div className="relative w-full max-w-md max-h-[92dvh] overflow-y-auto overscroll-contain rounded-[28px] bg-light-surface-container-low dark:bg-dark-surface-container p-4 min-[420px]:p-6 text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant/40 dark:border-dark-outline-variant/50 shadow-2xl">
         <ScallopedBadge
           variant="watermark"
           className="absolute -top-8 -right-8 w-44 h-44 text-card-peach opacity-10"
@@ -132,7 +132,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 )}
               </div>
               <div>
-                <h2 id="account-modal-title" className="font-headline text-lg font-medium">
+                <h2 id="account-modal-title" className="font-headline text-base min-[420px]:text-lg font-medium leading-snug break-words">
                   {displayName}
                 </h2>
                 <p className="font-mono text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
@@ -155,19 +155,19 @@ export const AccountModal: React.FC<AccountModalProps> = ({
           <div className="grid grid-cols-3 gap-2.5">
             <div className="rounded-2xl bg-card-peach text-on-card-peach p-3 flex flex-col justify-between">
               <span className="font-label text-xs font-semibold opacity-80">Active Notes</span>
-              <span className="font-headline text-2xl font-semibold tabular-nums mt-1">
+              <span className="font-headline text-xl min-[420px]:text-2xl font-semibold tabular-nums mt-1">
                 {totalNotes}
               </span>
             </div>
             <div className="rounded-2xl bg-card-purple text-on-card-purple p-3 flex flex-col justify-between">
               <span className="font-label text-xs font-semibold opacity-80">Pinned</span>
-              <span className="font-headline text-2xl font-semibold tabular-nums mt-1">
+              <span className="font-headline text-xl min-[420px]:text-2xl font-semibold tabular-nums mt-1">
                 {pinnedCount}
               </span>
             </div>
             <div className="rounded-2xl bg-card-mint text-on-card-mint p-3 flex flex-col justify-between">
               <span className="font-label text-xs font-semibold opacity-80">Tasks Done</span>
-              <span className="font-headline text-2xl font-semibold tabular-nums mt-1">
+              <span className="font-headline text-xl min-[420px]:text-2xl font-semibold tabular-nums mt-1">
                 {completedTasksCount}
               </span>
             </div>
@@ -217,8 +217,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               )}
             </div>
 
-            {syncError && (
-              <p className="font-mono text-[11px] text-card-rose leading-relaxed">{syncError}</p>
+            {account && syncError && (
+              <p className="font-mono text-[11px] text-card-rose leading-relaxed break-words">{syncError}</p>
             )}
 
             {/* Browser-style sync preferences */}
