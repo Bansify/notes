@@ -88,7 +88,7 @@ Errors: `{ ok: false, error: <code>, message: <human> }`. `401 unauthenticated` 
 CREATE TABLE IF NOT EXISTS notes_settings (
   username TEXT PRIMARY KEY,
   sync_enabled INTEGER NOT NULL DEFAULT 1,
-  auto_sync_enabled INTEGER NOT NULL DEFAULT 1,
+  auto_sync INTEGER NOT NULL DEFAULT 1,
   retention_days INTEGER NOT NULL DEFAULT 30,
   quota_bytes INTEGER NOT NULL DEFAULT 52428800,
   updated_at TEXT NOT NULL
@@ -116,8 +116,10 @@ CREATE TABLE IF NOT EXISTS notes (
   updated_at TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_notes_user_updated ON notes(username, updated_at);
-CREATE INDEX IF NOT EXISTS idx_notes_user_trash ON notes(username, trashed, deleted);
+CREATE INDEX IF NOT EXISTS idx_notes_user_updated ON notes(username, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notes_user_state ON notes(username, trashed, archived, pinned, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notes_user_category ON notes(username, category, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_vaults_updated_at ON vaults (updated_at);
 ```
 
 The Worker auto-bootstraps this schema idempotently on first request (like Mail), so a fresh deploy needs no manual migration; `schema.sql` is the reference for fresh databases (`npm run worker:db:migrate:remote`).
