@@ -14,7 +14,8 @@ Part of the Bansify ecosystem (Browser, Mail, Drive, Files, Store) — same calm
 | Cloudflare Pages project | Live — `bansifynotes` → https://notes.bansify.com (Git-connected, builds on push to `main`) |
 | Cloudflare Worker / API | Live — `notes` → https://api.notes.bansify.com (vault sync in D1, writes locked until a token is set) |
 | D1 database | Created — `notes`, table `vaults`, bound to the worker as `DB` |
-| Bansify Account SSO (OAuth 2.0 + PKCE) | Not wired yet — `AccountModal` is UI-only today, worker still uses a shared bearer token |
+| Bansify Account SSO (OAuth 2.0 + PKCE, S256) | Live — public client `gothwad-notes`, redirect `https://notes.bansify.com/oauth/callback` |
+| Vault sync (local-first) | Live — localStorage stays the source of truth, debounced push to D1, merge on pull |
 
 ## Stack
 
@@ -22,7 +23,7 @@ Part of the Bansify ecosystem (Browser, Mail, Drive, Files, Store) — same calm
 - Vite 8 (`@vitejs/plugin-react`)
 - Tailwind CSS 4 (`@tailwindcss/vite`)
 - `lucide-react` icons, `motion` for transitions
-- No backend calls today: everything is stored in the browser under the keys `bansify_notes_vault_v1` and `bansify_notes_theme_v1`
+- Offline-first: the vault is stored in the browser under `bansify_notes_vault_v1` and `bansify_notes_theme_v1`; when signed in it also syncs to D1 through the worker
 
 ## Source map
 
@@ -37,6 +38,9 @@ src/components/NoteEditor.tsx   rich note editor, checklists, attachments
 src/components/VoiceRecorderModal.tsx  voice memo capture
 src/components/AccountModal.tsx account / vault UI (no auth backend yet)
 src/components/ScallopedBadge.tsx     pastel badge
+src/services/oauth.ts           Bansify Account sign-in (PKCE S256), refresh, revoke
+src/services/notesApi.ts        worker client: pull / push / delete vault
+public/oauth/callback/index.html  OAuth redirect target, hands ?code back to the app
 public/assets/aistudio/*.html   exported design references
 metadata.json                   app metadata (name, description, mic permission)
 ```
@@ -68,10 +72,10 @@ Bindings: `DB` → D1 database `notes` (table `vaults`), `VAULT` → KV `bansify
 
 | Route | Method | Notes |
 | --- | --- | --- |
-| `/health` | GET | public; pings D1 and reports whether auth is configured |
-| `/api/vault?user=<id>` | GET | returns the stored vault, 503 until `NOTES_API_TOKEN` is set |
-| `/api/vault` | PUT | body `{ notes: [] }`, max 5 MB, same auth gate |
-| `/api/vault?user=<id>` | DELETE | drops the caller's vault, same auth gate |
+| `/health` | GET | public; pings D1, reports the auth mode |
+| `/api/vault` | GET | the caller's vault (401 without a valid token) |
+| `/api/vault` | PUT | body `{ notes: [] }`, max 5 MB |
+| `/api/vault` | DELETE | drops the caller's vault |
 
 D1 schema:
 
@@ -83,14 +87,32 @@ CREATE TABLE IF NOT EXISTS vaults (
 );
 ```
 
+### Auth
+
+Every `/api/vault` call carries a Bansify Account access token. The worker verifies it with
+`GET https://api.bansify.com/oauth/userinfo`, requires `client_id = gothwad-notes` and the
+`notes` scope, and keys the vault by the token's `sub`. There is no shared secret in the
+worker and the browser never sends a user id. Verification results are cached in KV for
+60 seconds.
+
+### Sign-in flow
+
+1. `startSignIn()` builds `code_verifier` (64 chars) + `code_challenge` (S256) + `state`,
+   stores them in `sessionStorage`, and redirects to
+   `https://api.bansify.com/oauth/authorize`.
+2. Accounts shows consent and redirects to `https://notes.bansify.com/oauth/callback?code=…&state=…`.
+3. That static page forwards to `/`, where the app checks `state`, exchanges the code at
+   `/oauth/token`, and keeps the tokens in `localStorage` (refreshed a minute before expiry).
+4. Signing out calls `/oauth/revoke` with the bearer token and clears the browser session.
+
 Redeploy with:
 
 ```bash
 wrangler deploy
-wrangler secret put NOTES_API_TOKEN   # turns vault read/write on
 ```
 
-The shared token is a stopgap. Replace `authorized()` with Bansify Account token verification (`accounts.bansify.com`) once SSO is wired.
+The client is registered in the Accounts database (`ecosystem_apps`, id `gothwad-notes`)
+with scopes `profile email notes offline_access` and the two redirect URIs above.
 
 ## Notes
 

@@ -4,18 +4,19 @@
  * Live at https://api.notes.bansify.com (and notes.bansify.workers.dev).
  *
  * Routes:
- *   GET    /health                public health check (also pings D1)
- *   GET    /api/vault?user=<id>   read the caller's vault
- *   PUT    /api/vault             write the caller's vault
- *   DELETE /api/vault?user=<id>   drop the caller's vault
+ *   GET    /health          public health check (pings D1)
+ *   GET    /api/vault       the caller's vault
+ *   PUT    /api/vault       write the caller's vault  ({ notes: [] }, 5 MB cap)
+ *   DELETE /api/vault       drop the caller's vault
  *
- * Storage: D1 (`notes` database, table `vaults`). The KV namespace
- * `bansifynotes-vault` stays bound as VAULT for a future read cache.
+ * Auth: a Bansify Account access token (OAuth 2.0 + PKCE, public client
+ * `gothwad-notes`). The token is verified with Accounts' /oauth/userinfo on
+ * every call — no shared secret exists in this worker, and the browser never
+ * chooses the user id: the token's `sub` does. A short KV cache (60 s) keeps
+ * the upstream verification off the hot path without trusting a stale token
+ * for long.
  *
- * Auth today is a shared bearer token (env.NOTES_API_TOKEN). Until that secret
- * is set, every vault route answers 503, so a freshly deployed worker cannot be
- * used to write to D1. Replace this with Bansify Account SSO token verification
- * (accounts.bansify.com, OAuth 2.0 + PKCE) when the account flow is wired up.
+ * Storage: D1 (`notes` database, table `vaults`).
  */
 
 const ALLOWED_ORIGINS = [
@@ -25,7 +26,10 @@ const ALLOWED_ORIGINS = [
   'http://localhost:5173',
 ];
 
+const CLIENT_ID = 'gothwad-notes';
+const REQUIRED_SCOPE = 'notes';
 const MAX_BODY_BYTES = 5 * 1024 * 1024; // 5 MB vault cap
+const VERIFY_CACHE_SECONDS = 60;
 
 function corsHeaders(origin) {
   const allowed = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
@@ -45,19 +49,73 @@ function json(body, status, origin) {
   });
 }
 
-function authorized(request, env) {
-  if (!env.NOTES_API_TOKEN) return 'unconfigured';
-  const header = request.headers.get('Authorization') || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
-  if (!token || token !== env.NOTES_API_TOKEN) return 'denied';
-  return 'ok';
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-function readUser(url, request) {
-  const raw = (url.searchParams.get('user') || request.headers.get('X-Bansify-User') || '')
-    .trim()
-    .toLowerCase();
-  return /^[a-z0-9._@-]{3,80}$/.test(raw) ? raw : null;
+function bearerToken(request) {
+  const header = request.headers.get('Authorization') || '';
+  const match = /^Bearer ([^\s]+)$/i.exec(header);
+  return match ? match[1] : null;
+}
+
+/**
+ * Verifies the caller's Bansify Account token with the Accounts provider.
+ * Returns { user } on success or { error, status } on failure.
+ */
+async function verifyAccountToken(request, env) {
+  const token = bearerToken(request);
+  if (!token) return { error: 'missing_token', status: 401 };
+
+  const authBase = (env.AUTH_HUB_URL || 'https://api.bansify.com').replace(/\/+$/, '');
+  const cacheKey = `acct:${await sha256Hex(token)}`;
+
+  if (env.VAULT) {
+    try {
+      const cached = await env.VAULT.get(cacheKey);
+      if (cached) return { user: JSON.parse(cached).user, cached: true };
+    } catch {
+      // A cache miss is never a failure; fall through to the provider.
+    }
+  }
+
+  let response;
+  try {
+    response = await fetch(`${authBase}/oauth/userinfo`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+    });
+  } catch {
+    return { error: 'auth_unavailable', status: 503 };
+  }
+  if (response.status === 401 || response.status === 400) {
+    return { error: 'invalid_token', status: 401 };
+  }
+  if (!response.ok) return { error: 'auth_unavailable', status: 503 };
+
+  const info = await response.json().catch(() => null);
+  if (!info || typeof info.sub !== 'string' || !info.sub) {
+    return { error: 'invalid_token', status: 401 };
+  }
+  if (info.client_id && info.client_id !== CLIENT_ID) {
+    return { error: 'wrong_client', status: 403 };
+  }
+  const scopes = String(info.scope || '').split(/\s+/).filter(Boolean);
+  if (!scopes.includes(REQUIRED_SCOPE)) {
+    return { error: 'missing_scope', status: 403 };
+  }
+
+  const user = info.sub.toLowerCase();
+  if (env.VAULT) {
+    try {
+      await env.VAULT.put(cacheKey, JSON.stringify({ user }), {
+        expirationTtl: VERIFY_CACHE_SECONDS,
+      });
+    } catch {
+      // Caching is best-effort only.
+    }
+  }
+  return { user };
 }
 
 export default {
@@ -82,10 +140,11 @@ export default {
         {
           ok: db === 'ok',
           service: 'bansify-notes',
-          version: '0.2.0',
+          version: '0.3.0',
           storage: 'd1:notes/vaults',
           db,
-          auth: env.NOTES_API_TOKEN ? 'shared-token' : 'not-configured',
+          auth: 'bansify-account-oauth-pkce',
+          client_id: CLIENT_ID,
           time: new Date().toISOString(),
         },
         db === 'ok' ? 200 : 503,
@@ -97,23 +156,11 @@ export default {
       return json({ ok: false, error: 'not_found' }, 404, origin);
     }
 
-    const auth = authorized(request, env);
-    if (auth === 'unconfigured') {
-      return json(
-        { ok: false, error: 'auth_not_configured', hint: 'set the NOTES_API_TOKEN secret' },
-        503,
-        origin,
-      );
+    const auth = await verifyAccountToken(request, env);
+    if (auth.error) {
+      return json({ ok: false, error: auth.error }, auth.status, origin);
     }
-    if (auth === 'denied') {
-      return json({ ok: false, error: 'unauthorized' }, 401, origin);
-    }
-
-    // The vault is keyed by the caller. With SSO this becomes the account id.
-    const user = readUser(url, request);
-    if (!user) {
-      return json({ ok: false, error: 'invalid_user' }, 400, origin);
-    }
+    const user = auth.user;
 
     if (request.method === 'GET') {
       const row = await env.DB.prepare(
@@ -121,7 +168,7 @@ export default {
       )
         .bind(user)
         .first();
-      if (!row) return json({ ok: true, user, vault: null }, 200, origin);
+      if (!row) return json({ ok: true, user, vault: null, updatedAt: null }, 200, origin);
       return json(
         { ok: true, user, updatedAt: row.updated_at, vault: JSON.parse(row.payload) },
         200,

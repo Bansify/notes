@@ -1,5 +1,8 @@
 import React from 'react';
 import { ScallopedBadge } from './ScallopedBadge';
+import type { AccountUser } from '../services/oauth';
+
+export type SyncState = 'signed-out' | 'syncing' | 'synced' | 'offline' | 'error';
 
 interface AccountModalProps {
   isOpen: boolean;
@@ -11,7 +14,44 @@ interface AccountModalProps {
   completedTasksCount: number;
   onExportAllNotes: () => void;
   onResetSampleNotes: () => void;
+  /** Signed-in Bansify Account, or null when the vault is local-only. */
+  account: AccountUser | null;
+  syncState: SyncState;
+  lastSyncedAt: string | null;
+  syncError: string | null;
+  onSignIn: () => void;
+  onSignOut: () => void;
+  onSyncNow: () => void;
 }
+
+function initials(name: string | undefined): string {
+  if (!name) return 'B';
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return 'B';
+  return (parts[0][0] + (parts[1]?.[0] ?? '')).toUpperCase();
+}
+
+function timeAgo(iso: string | null): string {
+  if (!iso) return 'never';
+  const diff = Date.now() - new Date(iso).getTime();
+  if (Number.isNaN(diff)) return 'never';
+  if (diff < 45_000) return 'just now';
+  if (diff < 3_600_000) return `${Math.round(diff / 60_000)} min ago`;
+  if (diff < 86_400_000) return `${Math.round(diff / 3_600_000)} h ago`;
+  return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+}
+
+const SYNC_COPY: Record<SyncState, { label: string; tone: string; icon: string }> = {
+  'signed-out': {
+    label: 'Local only',
+    tone: 'text-light-on-surface-variant dark:text-dark-on-surface-variant',
+    icon: 'cloud_off',
+  },
+  syncing: { label: 'Syncing…', tone: 'text-card-blue', icon: 'cloud_sync' },
+  synced: { label: 'Synced', tone: 'text-on-card-mint dark:text-card-mint', icon: 'cloud_done' },
+  offline: { label: 'Offline', tone: 'text-card-peach', icon: 'wifi_off' },
+  error: { label: 'Sync failed', tone: 'text-card-rose', icon: 'cloud_alert' },
+};
 
 export const AccountModal: React.FC<AccountModalProps> = ({
   isOpen,
@@ -23,8 +63,19 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   completedTasksCount,
   onExportAllNotes,
   onResetSampleNotes,
+  account,
+  syncState,
+  lastSyncedAt,
+  syncError,
+  onSignIn,
+  onSignOut,
+  onSyncNow,
 }) => {
   if (!isOpen) return null;
+
+  const sync = SYNC_COPY[syncState];
+  const displayName = account?.name || account?.username || 'Bansify Account';
+  const displayEmail = account?.email || account?.username || 'Not signed in';
 
   return (
     <div
@@ -45,19 +96,25 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             <div className="flex items-center gap-3">
               <div className="relative w-12 h-12 flex items-center justify-center">
                 <ScallopedBadge className="absolute inset-0 w-full h-full text-card-purple" />
-                <span className="relative z-10 w-8 h-8 rounded-full bg-dark-primary-container text-dark-on-primary-container flex items-center justify-center font-label text-sm font-semibold">
-                  P
-                </span>
+                {account?.picture ? (
+                  <img
+                    src={account.picture}
+                    alt=""
+                    className="relative z-10 w-8 h-8 rounded-full object-cover"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <span className="relative z-10 w-8 h-8 rounded-full bg-dark-primary-container text-dark-on-primary-container flex items-center justify-center font-label text-sm font-semibold">
+                    {initials(account?.name || account?.username)}
+                  </span>
+                )}
               </div>
               <div>
-                <h2
-                  id="account-modal-title"
-                  className="font-headline text-lg font-medium"
-                >
-                  Pawan Gothwad
+                <h2 id="account-modal-title" className="font-headline text-lg font-medium">
+                  {displayName}
                 </h2>
                 <p className="font-mono text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  bansifyofficial@gmail.com
+                  {displayEmail}
                 </p>
               </div>
             </div>
@@ -75,55 +132,106 @@ export const AccountModal: React.FC<AccountModalProps> = ({
           {/* Vault Metrics Bento */}
           <div className="grid grid-cols-3 gap-2.5">
             <div className="rounded-2xl bg-card-peach text-on-card-peach p-3 flex flex-col justify-between">
-              <span className="font-label text-xs font-semibold opacity-80">
-                Active Notes
-              </span>
+              <span className="font-label text-xs font-semibold opacity-80">Active Notes</span>
               <span className="font-headline text-2xl font-semibold tabular-nums mt-1">
                 {totalNotes}
               </span>
             </div>
             <div className="rounded-2xl bg-card-purple text-on-card-purple p-3 flex flex-col justify-between">
-              <span className="font-label text-xs font-semibold opacity-80">
-                Pinned
-              </span>
+              <span className="font-label text-xs font-semibold opacity-80">Pinned</span>
               <span className="font-headline text-2xl font-semibold tabular-nums mt-1">
                 {pinnedCount}
               </span>
             </div>
             <div className="rounded-2xl bg-card-mint text-on-card-mint p-3 flex flex-col justify-between">
-              <span className="font-label text-xs font-semibold opacity-80">
-                Tasks Done
-              </span>
+              <span className="font-label text-xs font-semibold opacity-80">Tasks Done</span>
               <span className="font-headline text-2xl font-semibold tabular-nums mt-1">
                 {completedTasksCount}
               </span>
             </div>
           </div>
 
-          {/* Vault Encryption Info */}
-          <div className="rounded-2xl bg-light-surface-container dark:bg-dark-surface-container-high p-3.5 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <span className="w-8 h-8 rounded-xl bg-card-cyan text-on-card-cyan flex items-center justify-center">
-                <span className="material-symbols-outlined icon-sm">
-                  enhanced_encryption
+          {/* Account session + sync state */}
+          <div className="rounded-2xl bg-light-surface-container dark:bg-dark-surface-container-high p-3.5 flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-xl bg-card-cyan text-on-card-cyan flex items-center justify-center">
+                  <span className="material-symbols-outlined icon-sm">
+                    {account ? 'shield_person' : 'cloud_off'}
+                  </span>
                 </span>
-              </span>
-              <div>
-                <div className="font-label text-xs font-semibold">
-                  Bansify Offline Vault Sync
-                </div>
-                <div className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  AES-256-GCM • Local Storage Persisted
+                <div>
+                  <div className="font-label text-xs font-semibold">
+                    {account ? 'Bansify Account SSO' : 'Not signed in'}
+                  </div>
+                  <div className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    {account ? 'OAuth 2.0 + PKCE (S256)' : 'Notes stay on this device'}
+                  </div>
                 </div>
               </div>
+              <span className={`font-mono text-xs font-semibold ${sync.tone}`}>{sync.label}</span>
             </div>
-            <span className="font-mono text-xs text-on-card-mint dark:text-card-mint font-semibold">
-              Active
-            </span>
+
+            <div className="flex items-center justify-between gap-3 border-t border-light-outline-variant/40 dark:border-dark-outline-variant/40 pt-3">
+              <div className="flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-xl bg-card-mint text-on-card-mint flex items-center justify-center">
+                  <span className="material-symbols-outlined icon-sm">{sync.icon}</span>
+                </span>
+                <div>
+                  <div className="font-label text-xs font-semibold">Vault sync</div>
+                  <div className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    {account ? `Last sync ${timeAgo(lastSyncedAt)}` : 'Sign in to sync across devices'}
+                  </div>
+                </div>
+              </div>
+              {account && (
+                <button
+                  type="button"
+                  onClick={onSyncNow}
+                  className="px-3 py-1.5 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-highest font-label text-[11px] font-semibold hover:opacity-80 transition-opacity cursor-pointer"
+                >
+                  Sync now
+                </button>
+              )}
+            </div>
+
+            {syncError && (
+              <p className="font-mono text-[11px] text-card-rose leading-relaxed">{syncError}</p>
+            )}
           </div>
 
           {/* Actions */}
           <div className="flex flex-col gap-2">
+            {account ? (
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="w-full px-4 py-3 rounded-2xl bg-light-surface-container dark:bg-dark-surface-container-high hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-highest flex items-center justify-between transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5">
+                  <span className="material-symbols-outlined icon-md text-card-rose">logout</span>
+                  <span className="font-label text-sm font-medium">Sign out of Bansify</span>
+                </div>
+                <span className="font-mono text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  {account.username || 'this device'}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onSignIn}
+                className="w-full px-4 py-3 rounded-2xl bg-card-purple text-on-card-purple hover:opacity-90 flex items-center justify-between transition-opacity cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5">
+                  <span className="material-symbols-outlined icon-md">passkey</span>
+                  <span className="font-label text-sm font-semibold">
+                    Sign in with Bansify Account
+                  </span>
+                </div>
+                <span className="material-symbols-outlined icon-sm">chevron_right</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onToggleTheme}
@@ -133,9 +241,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 <span className="material-symbols-outlined icon-md text-card-purple">
                   {isDarkMode ? 'light_mode' : 'dark_mode'}
                 </span>
-                <span className="font-label text-sm font-medium">
-                  Appearance Mode
-                </span>
+                <span className="font-label text-sm font-medium">Appearance Mode</span>
               </div>
               <span className="font-mono text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
                 {isDarkMode ? 'Dark Surface (#121118)' : 'Light Surface (#F7F5FA)'}
@@ -148,12 +254,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               className="w-full px-4 py-3 rounded-2xl bg-light-surface-container dark:bg-dark-surface-container-high hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-highest flex items-center justify-between transition-colors cursor-pointer"
             >
               <div className="flex items-center gap-2.5">
-                <span className="material-symbols-outlined icon-md text-card-blue">
-                  download
-                </span>
-                <span className="font-label text-sm font-medium">
-                  Export Vault Backup (.json)
-                </span>
+                <span className="material-symbols-outlined icon-md text-card-blue">download</span>
+                <span className="font-label text-sm font-medium">Export Vault Backup (.json)</span>
               </div>
               <span className="material-symbols-outlined icon-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
                 chevron_right
@@ -169,12 +271,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               className="w-full px-4 py-3 rounded-2xl bg-light-surface-container dark:bg-dark-surface-container-high hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-highest flex items-center justify-between transition-colors cursor-pointer"
             >
               <div className="flex items-center gap-2.5">
-                <span className="material-symbols-outlined icon-md text-card-peach">
-                  restart_alt
-                </span>
-                <span className="font-label text-sm font-medium">
-                  Restore Default Bansify Notes
-                </span>
+                <span className="material-symbols-outlined icon-md text-card-peach">restart_alt</span>
+                <span className="font-label text-sm font-medium">Restore Default Bansify Notes</span>
               </div>
               <span className="material-symbols-outlined icon-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
                 chevron_right

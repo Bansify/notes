@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccountModal } from './components/AccountModal';
 import { NoteCard } from './components/NoteCard';
 import { NoteEditor } from './components/NoteEditor';
@@ -16,6 +16,17 @@ import {
   Note,
   NoteCategory,
 } from './types';
+import type { SyncState } from './components/AccountModal';
+import {
+  AccountUser,
+  completeSignIn,
+  fetchUserInfo,
+  getAccessToken,
+  hasStoredSession,
+  signOut as signOutOfAccount,
+  startSignIn,
+} from './services/oauth';
+import { NotesApiError, pullVault, pushVault } from './services/notesApi';
 
 type FilterTab =
   | 'All'
@@ -31,6 +42,32 @@ type FilterTab =
 
 const STORAGE_KEY = 'bansify_notes_vault_v1';
 const THEME_STORAGE_KEY = 'bansify_notes_theme_v1';
+const PUSH_DEBOUNCE_MS = 1200;
+
+/**
+ * Local-first merge: every note from both sides survives, and a note edited in
+ * two places keeps the version with the newer `updatedTimestamp`.
+ */
+function mergeNotes(local: Note[], remote: Note[]): Note[] {
+  const byId = new Map<string, Note>();
+  for (const note of remote) byId.set(note.id, note);
+  for (const note of local) {
+    const existing = byId.get(note.id);
+    if (!existing || (note.updatedTimestamp || 0) >= (existing.updatedTimestamp || 0)) {
+      byId.set(note.id, note);
+    }
+  }
+  return [...byId.values()].sort(
+    (a, b) => (b.updatedTimestamp || 0) - (a.updatedTimestamp || 0)
+  );
+}
+
+function accountInitials(name: string | undefined): string {
+  if (!name) return 'B';
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return 'B';
+  return (parts[0][0] + (parts[1]?.[0] ?? '')).toUpperCase();
+}
 
 export default function App() {
   const [notes, setNotes] = useState<Note[]>(() => {
@@ -67,6 +104,13 @@ export default function App() {
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState<boolean>(false);
   const [isAccountModalOpen, setIsAccountModalOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [account, setAccount] = useState<AccountUser | null>(null);
+  const [syncState, setSyncState] = useState<SyncState>('signed-out');
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const hydratedRef = useRef(false);
+  const notesRef = useRef<Note[]>(notes);
+  notesRef.current = notes;
 
   useEffect(() => {
     try {
@@ -99,6 +143,131 @@ export default function App() {
     const timer = window.setTimeout(() => setToastMessage(null), 2800);
     return () => clearTimeout(timer);
   }, [toastMessage]);
+
+  // ---------------------------------------------------------------------------
+  // Bansify Account session + vault sync
+  // ---------------------------------------------------------------------------
+  const syncErrorState = (err: unknown): SyncState =>
+    err instanceof NotesApiError && err.status === 401 ? 'signed-out' : 'error';
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const restore = async (): Promise<AccountUser | null> => {
+      const token = await getAccessToken();
+      if (!token) return null;
+      try {
+        return await fetchUserInfo(token);
+      } catch {
+        return null;
+      }
+    };
+
+    const run = async () => {
+      try {
+        const fromCallback = await completeSignIn();
+        if (fromCallback) {
+          // Drop ?code&state so a reload cannot replay a spent code.
+          window.history.replaceState({}, '', window.location.pathname);
+        }
+        const user = fromCallback || (hasStoredSession() ? await restore() : null);
+        if (cancelled) return;
+
+        if (!user) {
+          hydratedRef.current = true;
+          setSyncState('signed-out');
+          return;
+        }
+
+        setAccount(user);
+        if (fromCallback) {
+          showToast(`Signed in as ${user.name || user.username || 'Bansify Account'}`);
+        }
+
+        setSyncState('syncing');
+        try {
+          const remote = await pullVault();
+          if (cancelled) return;
+          if (remote && remote.notes.length) {
+            setNotes((prev) => mergeNotes(prev, remote.notes));
+          }
+          setLastSyncedAt(remote?.updatedAt ?? new Date().toISOString());
+          setSyncState('synced');
+          setSyncError(null);
+        } catch (err) {
+          if (cancelled) return;
+          setSyncState(syncErrorState(err));
+          setSyncError(err instanceof Error ? err.message : 'Sync failed');
+        } finally {
+          hydratedRef.current = true;
+        }
+      } catch (err) {
+        if (cancelled) return;
+        hydratedRef.current = true;
+        setSyncState('error');
+        setSyncError(err instanceof Error ? err.message : 'Sign-in failed');
+      }
+    };
+
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Debounced push: local edits land in D1 a moment after typing stops.
+  useEffect(() => {
+    if (!account || !hydratedRef.current) return;
+    let cancelled = false;
+    setSyncState('syncing');
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const updatedAt = await pushVault(notes);
+        if (cancelled) return;
+        setLastSyncedAt(updatedAt ?? new Date().toISOString());
+        setSyncState('synced');
+        setSyncError(null);
+      } catch (err) {
+        if (cancelled) return;
+        setSyncState(syncErrorState(err));
+        setSyncError(err instanceof Error ? err.message : 'Sync failed');
+      }
+    }, PUSH_DEBOUNCE_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [notes, account]);
+
+  const handleSignIn = useCallback(() => {
+    void startSignIn(window.location.pathname + window.location.hash);
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    await signOutOfAccount();
+    setAccount(null);
+    setSyncState('signed-out');
+    setLastSyncedAt(null);
+    setSyncError(null);
+    showToast('Signed out of Bansify');
+  }, []);
+
+  const handleSyncNow = useCallback(async () => {
+    if (!account) return;
+    setSyncState('syncing');
+    try {
+      const updatedAt = await pushVault(notesRef.current);
+      setLastSyncedAt(updatedAt ?? new Date().toISOString());
+      setSyncState('synced');
+      setSyncError(null);
+      showToast('Vault synced to your Bansify Account');
+    } catch (err) {
+      setSyncState(syncErrorState(err));
+      setSyncError(err instanceof Error ? err.message : 'Sync failed');
+    }
+  }, [account]);
 
   const activeNotes = useMemo(
     () => notes.filter((n) => !n.trashed && !n.archived),
@@ -433,18 +602,45 @@ export default function App() {
                   </span>
                 </button>
 
-                {/* Pawan Gothwad Account Scalloped Avatar */}
+                {/* Bansify Account scalloped avatar */}
                 <button
                   type="button"
                   onClick={() => setIsAccountModalOpen(true)}
-                  aria-label="Pawan Gothwad account"
-                  title="Pawan Gothwad Vault & Settings"
+                  aria-label={account ? `${account.name || account.username} account` : 'Bansify Account'}
+                  title={
+                    account
+                      ? `${account.name || account.username} · ${syncState === 'synced' ? 'synced' : syncState}`
+                      : 'Sign in to sync your vault'
+                  }
                   className="relative inline-flex items-center justify-center w-10 h-10 hover:opacity-90 transition-opacity cursor-pointer"
                 >
                   <ScallopedBadge className="absolute inset-0 w-full h-full text-light-surface-container dark:text-dark-surface-container" />
-                  <span className="relative z-10 w-7 h-7 rounded-full bg-dark-primary-container text-dark-on-primary-container flex items-center justify-center">
-                    <span className="font-label text-xs font-semibold">P</span>
-                  </span>
+                  {account?.picture ? (
+                    <img
+                      src={account.picture}
+                      alt=""
+                      className="relative z-10 w-7 h-7 rounded-full object-cover"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <span className="relative z-10 w-7 h-7 rounded-full bg-dark-primary-container text-dark-on-primary-container flex items-center justify-center">
+                      <span className="font-label text-xs font-semibold">
+                        {accountInitials(account?.name || account?.username)}
+                      </span>
+                    </span>
+                  )}
+                  <span
+                    aria-hidden="true"
+                    className={`absolute z-20 -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-light-surface dark:border-dark-surface ${
+                      syncState === 'synced'
+                        ? 'bg-card-mint'
+                        : syncState === 'syncing'
+                          ? 'bg-card-blue'
+                          : syncState === 'error'
+                            ? 'bg-card-rose'
+                            : 'bg-light-outline-variant dark:bg-dark-outline-variant'
+                    }`}
+                  />
                 </button>
               </div>
             </div>
@@ -726,6 +922,13 @@ export default function App() {
         completedTasksCount={completedTasksCount}
         onExportAllNotes={handleExportAllNotes}
         onResetSampleNotes={handleResetSampleNotes}
+        account={account}
+        syncState={syncState}
+        lastSyncedAt={lastSyncedAt}
+        syncError={syncError}
+        onSignIn={handleSignIn}
+        onSignOut={handleSignOut}
+        onSyncNow={handleSyncNow}
       />
 
       {/* Tactile Toast Feedback Banner */}
