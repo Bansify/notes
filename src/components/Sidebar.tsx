@@ -1,11 +1,11 @@
 import React from 'react';
+import { motion } from 'motion/react';
 import {
   Archive,
   BookOpen,
   ChevronLeft,
   ChevronRight,
   Code2,
-  Moon,
   NotebookPen,
   Palette,
   Pin,
@@ -14,13 +14,19 @@ import {
   Rocket,
   Settings,
   StickyNote,
-  Sun,
   Trash2,
   User,
   X,
 } from 'lucide-react';
 import type { FilterTab, NoteCategory, SyncState } from '../types';
 import type { AccountUser } from '../services/oauth';
+import {
+  AnimatedThemeIcon,
+  SPRING_BOUNCY,
+  SPRING_EXPRESSIVE,
+  SPRING_SNAPPY,
+  spawnRipple,
+} from '../motion';
 import { ScallopedBadge, ScallopedWatermark } from './ScallopedBadge';
 import { getAccountInitials } from './AccountAvatarButton';
 
@@ -78,7 +84,7 @@ export interface SidebarProps {
 
 const BrandMark: React.FC = () => (
   <span className="relative w-10 h-10 flex items-center justify-center shrink-0">
-    <ScallopedBadge className="absolute inset-0 w-full h-full text-card-purple" />
+    <ScallopedBadge className="scallop-bg absolute inset-0 w-full h-full text-card-purple" />
     <NotebookPen className="relative z-10 w-5 h-5 text-on-card-purple" strokeWidth={2.1} />
   </span>
 );
@@ -103,6 +109,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onRetrySync,
 }) => {
   const isOpen = variant === 'drawer' ? true : open;
+  const pillLayoutId = `sidebar-active-pill-${variant}`;
   const initials = getAccountInitials(account?.name, account?.username);
   const accountAriaLabel = !account
     ? 'Sign in or open account menu'
@@ -121,7 +128,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <aside
       aria-label="Notes navigation"
-      className={`relative flex h-full flex-col justify-between overflow-hidden bg-light-surface-container-low dark:bg-dark-surface-container-low border-r border-light-outline-variant/60 dark:border-dark-outline-variant/40 select-none transition-[width] duration-200 ${
+      className={`relative flex h-full flex-col justify-between overflow-hidden bg-light-surface-container-low dark:bg-dark-surface-container-low border-r border-light-outline-variant/60 dark:border-dark-outline-variant/40 select-none transition-[width,padding] duration-300 ease-[cubic-bezier(0.2,0,0,1)] ${
         variant === 'drawer'
           ? 'w-80 max-w-[86vw] rounded-r-[24px] p-4 shadow-2xl'
           : isOpen
@@ -149,26 +156,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onClick={variant === 'drawer' ? onCloseDrawer : onToggleRail}
                 title={variant === 'drawer' ? 'Close navigation' : 'Collapse sidebar'}
                 aria-label={variant === 'drawer' ? 'Close navigation' : 'Collapse sidebar'}
-                className="flex items-center gap-2.5 rounded-full cursor-pointer text-left shrink-0"
+                className="scallop-btn flex items-center gap-2.5 rounded-full cursor-pointer text-left shrink-0"
               >
                 <BrandMark />
-                <span className="text-[19px] font-bold tracking-tight text-light-on-surface dark:text-dark-on-surface">
+                <span className="text-[19px] font-bold tracking-tight text-light-on-surface dark:text-dark-on-surface whitespace-nowrap">
                   Bansify <span className="text-light-primary dark:text-card-purple">Notes</span>
                 </span>
               </button>
-              <button
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.88 }}
+                transition={SPRING_SNAPPY}
                 onClick={variant === 'drawer' ? onCloseDrawer : onToggleRail}
                 title={variant === 'drawer' ? 'Close sidebar' : 'Collapse sidebar'}
                 aria-label={variant === 'drawer' ? 'Close sidebar' : 'Collapse sidebar'}
-                className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors cursor-pointer shrink-0"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition-colors cursor-pointer shrink-0"
               >
                 {variant === 'drawer' ? (
                   <X className="w-4 h-4" strokeWidth={2} />
                 ) : (
                   <ChevronLeft className="w-4 h-4" strokeWidth={2} />
                 )}
-              </button>
+              </motion.button>
             </>
           ) : (
             <button
@@ -176,7 +185,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={onToggleRail}
               title="Expand sidebar"
               aria-label="Expand sidebar"
-              className="rounded-full cursor-pointer"
+              className="scallop-btn rounded-full cursor-pointer"
             >
               <BrandMark />
             </button>
@@ -185,24 +194,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Primary New Note Pill */}
         <div className={isOpen ? 'w-full' : 'flex justify-center'}>
-          <button
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.015 }}
+            whileTap={{ scale: 0.95 }}
+            transition={SPRING_SNAPPY}
+            onPointerDown={spawnRipple}
             onClick={() => {
               onCreateNote();
               if (variant === 'drawer') onCloseDrawer();
             }}
             title="New note (N)"
             aria-label="New note"
-            className={`inline-flex items-center justify-center gap-2 rounded-full bg-card-mint text-on-card-mint font-semibold hover:opacity-95 transition-opacity cursor-pointer shadow-xs ${
+            className={`group m3-ripple inline-flex items-center justify-center gap-2 rounded-full bg-card-mint text-on-card-mint font-semibold hover:shadow-md transition-shadow cursor-pointer shadow-xs ${
               isOpen ? 'w-full px-4 py-3 text-[14px]' : 'w-11 h-11'
             }`}
           >
-            <Plus className="w-[18px] h-[18px] shrink-0" strokeWidth={2.3} />
-            {isOpen && <span>New note</span>}
-          </button>
+            <Plus
+              className="relative z-10 w-[18px] h-[18px] shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.34,1.4,0.64,1)] group-hover:rotate-90"
+              strokeWidth={2.3}
+            />
+            {isOpen && <span className="relative z-10 whitespace-nowrap">New note</span>}
+          </motion.button>
         </div>
 
-        {/* Folders + Labels Navigation */}
+        {/* Folders + Labels Navigation with gliding M3 active pill */}
         <nav
           aria-label="Folders and labels"
           className={`flex-1 min-h-0 overflow-y-auto no-scrollbar flex flex-col gap-1 ${
@@ -214,9 +230,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
             const active = !isSettingsOpen && activeFilter === item.id;
             const badge = countForPrimary(item.id);
             return (
-              <button
+              <motion.button
                 key={item.id}
                 type="button"
+                whileTap={{ scale: 0.97 }}
+                transition={SPRING_SNAPPY}
+                onPointerDown={spawnRipple}
                 onClick={() => {
                   onSelectFilter(item.id);
                   if (variant === 'drawer') onCloseDrawer();
@@ -224,37 +243,55 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 title={item.label}
                 aria-label={item.label}
                 aria-current={active ? 'page' : undefined}
-                className={`group relative flex items-center rounded-full cursor-pointer transition-colors ${
+                className={`group m3-ripple relative flex items-center rounded-full cursor-pointer transition-colors ${
                   isOpen ? 'w-full px-3.5 py-2.5 gap-3' : 'w-11 h-11 justify-center'
                 } ${
                   active
-                    ? 'bg-light-primary-container dark:bg-dark-primary-container text-white shadow-sm'
+                    ? 'text-white'
                     : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container hover:text-light-on-surface dark:hover:text-dark-on-surface'
                 }`}
               >
+                {active && (
+                  <motion.span
+                    layoutId={pillLayoutId}
+                    transition={SPRING_EXPRESSIVE}
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-full bg-light-primary-container dark:bg-dark-primary-container shadow-sm"
+                  />
+                )}
                 <Icon
-                  className={`w-[18px] h-[18px] shrink-0 ${active ? 'text-white' : item.accentClass}`}
+                  className={`relative z-10 w-[18px] h-[18px] shrink-0 transition-transform duration-200 group-hover:scale-110 ${
+                    active ? 'text-white' : item.accentClass
+                  }`}
                   strokeWidth={1.9}
                 />
                 {isOpen && (
                   <>
-                    <span className={`truncate text-[14px] ${active ? 'font-semibold' : 'font-medium'}`}>
+                    <span
+                      className={`relative z-10 truncate text-[14px] ${
+                        active ? 'font-semibold' : 'font-medium'
+                      }`}
+                    >
                       {item.label}
                     </span>
                     {badge > 0 && (
-                      <span
-                        className={`ml-auto text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full tabular-nums ${
+                      <motion.span
+                        key={`${item.id}-${badge}`}
+                        initial={{ scale: 0.8, opacity: 0.7 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        transition={SPRING_BOUNCY}
+                        className={`relative z-10 ml-auto text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full tabular-nums ${
                           active
                             ? 'bg-white/20 text-white'
                             : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
                         }`}
                       >
                         {badge}
-                      </span>
+                      </motion.span>
                     )}
                   </>
                 )}
-              </button>
+              </motion.button>
             );
           })}
 
@@ -274,9 +311,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
             const active = !isSettingsOpen && activeFilter === cat.id;
             const count = counts.byCategory[cat.id] || 0;
             return (
-              <button
+              <motion.button
                 key={cat.id}
                 type="button"
+                whileTap={{ scale: 0.97 }}
+                transition={SPRING_SNAPPY}
+                onPointerDown={spawnRipple}
                 onClick={() => {
                   onSelectFilter(cat.id);
                   if (variant === 'drawer') onCloseDrawer();
@@ -284,35 +324,48 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 title={cat.label}
                 aria-label={cat.label}
                 aria-current={active ? 'page' : undefined}
-                className={`group relative flex items-center rounded-full cursor-pointer transition-colors ${
+                className={`group m3-ripple relative flex items-center rounded-full cursor-pointer transition-colors ${
                   isOpen ? 'w-full px-3.5 py-2 gap-3' : 'w-10 h-10 justify-center'
                 } ${
                   active
-                    ? 'bg-light-primary-container dark:bg-dark-primary-container text-white shadow-sm'
+                    ? 'text-white'
                     : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container hover:text-light-on-surface dark:hover:text-dark-on-surface'
                 }`}
               >
+                {active && (
+                  <motion.span
+                    layoutId={pillLayoutId}
+                    transition={SPRING_EXPRESSIVE}
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-full bg-light-primary-container dark:bg-dark-primary-container shadow-sm"
+                  />
+                )}
                 {isOpen ? (
                   <span
                     aria-hidden="true"
-                    className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                    className={`relative z-10 w-2.5 h-2.5 rounded-full shrink-0 transition-transform duration-200 group-hover:scale-125 ${
                       active ? 'bg-white' : `${cat.dotClass} ring-1 ring-black/10 dark:ring-white/10`
                     }`}
                   />
                 ) : (
-                  <Icon className="w-[17px] h-[17px] shrink-0" strokeWidth={1.9} />
+                  <Icon
+                    className="relative z-10 w-[17px] h-[17px] shrink-0 transition-transform duration-200 group-hover:scale-110"
+                    strokeWidth={1.9}
+                  />
                 )}
                 {isOpen && (
                   <>
-                    <span className={`truncate text-[13.5px] ${active ? 'font-semibold' : 'font-medium'}`}>
+                    <span
+                      className={`relative z-10 truncate text-[13.5px] ${
+                        active ? 'font-semibold' : 'font-medium'
+                      }`}
+                    >
                       {cat.label}
                     </span>
                     {count > 0 && (
                       <span
-                        className={`ml-auto text-[11px] font-mono tabular-nums ${
-                          active
-                            ? 'text-white/90'
-                            : 'text-light-outline dark:text-dark-outline'
+                        className={`relative z-10 ml-auto text-[11px] font-mono tabular-nums ${
+                          active ? 'text-white/90' : 'text-light-outline dark:text-dark-outline'
                         }`}
                       >
                         {count}
@@ -320,7 +373,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     )}
                   </>
                 )}
-              </button>
+              </motion.button>
             );
           })}
 
@@ -331,8 +384,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           />
 
           {/* Settings */}
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.97 }}
+            transition={SPRING_SNAPPY}
+            onPointerDown={spawnRipple}
             onClick={() => {
               onOpenSettings();
               if (variant === 'drawer') onCloseDrawer();
@@ -340,21 +396,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
             title="Settings"
             aria-label="Settings"
             aria-current={isSettingsOpen ? 'page' : undefined}
-            className={`group relative flex items-center rounded-full cursor-pointer transition-colors ${
+            className={`group m3-ripple relative flex items-center rounded-full cursor-pointer transition-colors ${
               isOpen ? 'w-full px-3.5 py-2.5 gap-3' : 'w-11 h-11 justify-center'
             } ${
               isSettingsOpen
-                ? 'bg-light-primary-container dark:bg-dark-primary-container text-white shadow-sm'
+                ? 'text-white'
                 : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container hover:text-light-on-surface dark:hover:text-dark-on-surface'
             }`}
           >
-            <Settings className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+            {isSettingsOpen && (
+              <motion.span
+                layoutId={pillLayoutId}
+                transition={SPRING_EXPRESSIVE}
+                aria-hidden="true"
+                className="absolute inset-0 rounded-full bg-light-primary-container dark:bg-dark-primary-container shadow-sm"
+              />
+            )}
+            <Settings
+              className="relative z-10 w-[18px] h-[18px] shrink-0 transition-transform duration-300 group-hover:rotate-45"
+              strokeWidth={1.9}
+            />
             {isOpen && (
-              <span className={`truncate text-[14px] ${isSettingsOpen ? 'font-semibold' : 'font-medium'}`}>
+              <span
+                className={`relative z-10 truncate text-[14px] ${
+                  isSettingsOpen ? 'font-semibold' : 'font-medium'
+                }`}
+              >
                 Settings
               </span>
             )}
-          </button>
+          </motion.button>
         </nav>
       </div>
 
@@ -375,10 +446,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 Sync failed — retry
               </button>
             ) : (
-              <span className="inline-flex items-center gap-1.5 tabular-nums">
+              <span className="inline-flex items-center gap-1.5 tabular-nums whitespace-nowrap">
                 <span
                   aria-hidden="true"
-                  className={`w-1.5 h-1.5 rounded-full ${
+                  className={`w-1.5 h-1.5 rounded-full transition-colors duration-200 ${
                     syncState === 'synced'
                       ? 'bg-emerald-500 dark:bg-card-mint'
                       : syncState === 'syncing'
@@ -401,29 +472,38 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
 
         {!isOpen && (
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.88 }}
+            transition={SPRING_SNAPPY}
             onClick={onToggleRail}
             title="Expand sidebar"
             aria-label="Expand sidebar"
             className="w-9 h-9 rounded-full flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container cursor-pointer"
           >
             <ChevronRight className="w-4 h-4" strokeWidth={1.9} />
-          </button>
+          </motion.button>
         )}
 
         <div
-          className={`flex items-center justify-between gap-2 rounded-[20px] bg-light-surface-container dark:bg-dark-surface-container ${
+          className={`flex items-center justify-between gap-2 rounded-[20px] bg-light-surface-container dark:bg-dark-surface-container transition-colors ${
             isOpen ? 'p-2.5 w-full' : 'p-1.5 justify-center'
           }`}
         >
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.96 }}
+            transition={SPRING_SNAPPY}
+            onPointerDown={spawnRipple}
             onClick={(event) => onOpenAccountSheet(event.currentTarget)}
-            title={account ? `${account.email || account.username} — switch account` : 'Sign in with Bansify Account'}
+            title={
+              account
+                ? `${account.email || account.username} — switch account`
+                : 'Sign in with Bansify Account'
+            }
             aria-label={accountAriaLabel}
             aria-haspopup="dialog"
-            className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-xl text-left cursor-pointer ${
+            className={`m3-ripple flex min-w-0 flex-1 items-center gap-2.5 rounded-xl text-left cursor-pointer ${
               isOpen ? '' : 'justify-center'
             }`}
           >
@@ -451,21 +531,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </span>
               </span>
             )}
-          </button>
+          </motion.button>
           {isOpen && (
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.86 }}
+              transition={SPRING_BOUNCY}
               onClick={onToggleTheme}
               title={isDarkMode ? 'Switch to light theme' : 'Switch to dark theme'}
               aria-label={isDarkMode ? 'Switch to light theme' : 'Switch to dark theme'}
               className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface shrink-0 transition-colors cursor-pointer"
             >
-              {isDarkMode ? (
-                <Sun className="w-4 h-4" strokeWidth={1.9} />
-              ) : (
-                <Moon className="w-4 h-4" strokeWidth={1.9} />
-              )}
-            </button>
+              <AnimatedThemeIcon
+                isDark={isDarkMode}
+                className="w-4 h-4"
+                sunClassName="text-card-peach"
+                moonClassName="text-light-primary"
+              />
+            </motion.button>
           )}
         </div>
       </div>

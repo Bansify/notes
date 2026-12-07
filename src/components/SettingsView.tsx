@@ -1,8 +1,10 @@
 // =============================================================================
-// Full-pane Settings view inside the shell (mirrors Bansify Mail's SettingsModal).
+// Full-pane Settings view inside the shell (mirrors Bansify Mail's SettingsModal)
+// with Google Material 3 Expressive spring switches & staggered section reveals.
 // =============================================================================
 
 import React, { useRef } from 'react';
+import { motion } from 'motion/react';
 import {
   ArrowLeft,
   Cloud,
@@ -15,15 +17,21 @@ import {
   LayoutGrid,
   LogIn,
   LogOut,
-  Moon,
   RefreshCw,
   RotateCcw,
-  Sun,
   Trash2,
   Upload,
   User,
   Users,
 } from 'lucide-react';
+import {
+  AnimatedThemeIcon,
+  M3_EMPHASIZED_DECEL,
+  SPRING_BOUNCY,
+  SPRING_GENTLE,
+  SPRING_SNAPPY,
+  spawnRipple,
+} from '../motion';
 import type { NotesSettings } from '../services/notesApi';
 import type { AccountUser } from '../services/oauth';
 import type { SyncState } from '../types';
@@ -75,22 +83,32 @@ function timeAgo(iso: string | null): string {
   return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 }
 
+/** Expressive Material 3 spring toggle switch (thumb glides & scales on toggle). */
 const PillSwitch: React.FC<{ checked: boolean }> = ({ checked }) => (
   <span
     aria-hidden="true"
-    className={`w-11 h-6 rounded-full p-0.5 flex items-center transition-colors shrink-0 ${
+    className={`w-12 h-7 rounded-full p-1 flex items-center transition-colors duration-200 shrink-0 ${
       checked
         ? 'bg-light-primary dark:bg-dark-primary justify-end'
         : 'bg-light-surface-container-highest dark:bg-dark-surface-container-highest justify-start'
     }`}
   >
-    <span
-      className={`w-5 h-5 rounded-full ${
+    <motion.span
+      layout
+      transition={SPRING_SNAPPY}
+      animate={{ scale: checked ? 1.05 : 0.85 }}
+      className={`w-5 h-5 rounded-full shadow-xs ${
         checked ? 'bg-white dark:bg-dark-on-primary' : 'bg-light-outline dark:bg-dark-outline'
       }`}
     />
   </span>
 );
+
+const sectionMotion = (delay: number) => ({
+  initial: { opacity: 0, y: 12 },
+  animate: { opacity: 1, y: 0 },
+  transition: { duration: 0.28, delay, ease: M3_EMPHASIZED_DECEL },
+});
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   onBack,
@@ -132,16 +150,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Top Bar (mirrors Bansify Mail SettingsModal) */}
       <header className="relative z-10 px-4 sm:px-6 pt-3 pb-2 flex items-center gap-2.5 max-w-2xl w-full mx-auto shrink-0">
-        <button
+        <motion.button
           type="button"
+          whileTap={{ scale: 0.88 }}
+          transition={SPRING_BOUNCY}
           onClick={onBack}
           aria-label="Back to notes"
           title="Back to notes"
-          className="relative inline-flex items-center justify-center w-11 h-11 shrink-0 text-light-on-surface dark:text-dark-on-surface hover:opacity-85 transition-opacity cursor-pointer"
+          className="scallop-btn relative inline-flex items-center justify-center w-11 h-11 shrink-0 text-light-on-surface dark:text-dark-on-surface cursor-pointer"
         >
-          <ScallopedBadge className="absolute inset-0 w-full h-full text-light-surface-container-high dark:text-dark-surface-container-high" />
+          <ScallopedBadge className="scallop-bg absolute inset-0 w-full h-full text-light-surface-container-high dark:text-dark-surface-container-high" />
           <ArrowLeft className="relative z-10 w-5 h-5" strokeWidth={2} />
-        </button>
+        </motion.button>
 
         <div className="relative flex-1 min-w-0 h-12 px-5 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 flex items-center justify-between overflow-hidden">
           <div className="flex items-baseline gap-2.5 min-w-0">
@@ -153,26 +173,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <ScallopedBadge className="w-7 h-7 text-light-outline-variant dark:text-dark-outline-variant opacity-45 shrink-0" />
         </div>
 
-        <button
+        <motion.button
           type="button"
+          whileTap={{ scale: 0.88 }}
+          transition={SPRING_BOUNCY}
           onClick={onToggleTheme}
           aria-label={isDarkMode ? 'Switch to light theme' : 'Switch to dark theme'}
-          className="relative inline-flex items-center justify-center w-11 h-11 shrink-0 hover:opacity-85 transition-opacity cursor-pointer"
+          className="scallop-btn relative inline-flex items-center justify-center w-11 h-11 shrink-0 cursor-pointer"
         >
-          <ScallopedBadge className="absolute inset-0 w-full h-full text-light-surface-container-high dark:text-dark-surface-container-high" />
-          {isDarkMode ? (
-            <Sun className="relative z-10 w-5 h-5 text-card-peach" strokeWidth={2} />
-          ) : (
-            <Moon className="relative z-10 w-5 h-5 text-light-primary" strokeWidth={2} />
-          )}
-        </button>
+          <ScallopedBadge className="scallop-bg absolute inset-0 w-full h-full text-light-surface-container-high dark:text-dark-surface-container-high" />
+          <span className="relative z-10">
+            <AnimatedThemeIcon
+              isDark={isDarkMode}
+              className="w-5 h-5"
+              sunClassName="text-card-peach"
+              moonClassName="text-light-primary"
+              strokeWidth={2}
+            />
+          </span>
+        </motion.button>
       </header>
 
       {/* Scrollable Body */}
       <div className="relative z-10 flex-1 overflow-y-auto overscroll-contain no-scrollbar px-4 sm:px-6 pb-12 pt-3">
         <div className="max-w-2xl w-full mx-auto space-y-6">
           {/* ACCOUNT (exact Mail layout) */}
-          <section className="space-y-2.5">
+          <motion.section {...sectionMotion(0.02)} className="space-y-2.5">
             <h2 className="px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-light-primary dark:text-dark-primary">
               Account
             </h2>
@@ -238,47 +264,55 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               {account ? (
                 <div className="relative z-10 flex flex-wrap gap-2.5">
-                  <button
+                  <motion.button
                     type="button"
+                    whileTap={{ scale: 0.96 }}
+                    onPointerDown={spawnRipple}
                     onClick={onSyncNow}
-                    className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
+                    className="m3-ripple flex-1 min-w-[120px] inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
                   >
                     <RefreshCw
                       className={`w-3.5 h-3.5 ${syncState === 'syncing' ? 'animate-spin' : ''}`}
                     />
                     <span>Sync now</span>
-                  </button>
+                  </motion.button>
 
                   {accountCount > 1 && (
-                    <button
+                    <motion.button
                       type="button"
+                      whileTap={{ scale: 0.96 }}
+                      onPointerDown={spawnRipple}
                       onClick={(e) => onOpenAccountSheet(e.currentTarget)}
-                      className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
+                      className="m3-ripple flex-1 min-w-[120px] inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
                     >
                       <Users className="w-3.5 h-3.5" />
                       <span>Switch account</span>
-                    </button>
+                    </motion.button>
                   )}
 
-                  <button
+                  <motion.button
                     type="button"
+                    whileTap={{ scale: 0.96 }}
+                    onPointerDown={spawnRipple}
                     onClick={onSignOut}
-                    className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-full border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface text-xs font-semibold hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition-colors cursor-pointer"
+                    className="m3-ripple flex-1 min-w-[120px] inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-full border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface text-xs font-semibold hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition-colors cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" />
                     <span>Sign out</span>
-                  </button>
+                  </motion.button>
                 </div>
               ) : (
                 <div className="relative z-10">
-                  <button
+                  <motion.button
                     type="button"
+                    whileTap={{ scale: 0.97 }}
+                    onPointerDown={spawnRipple}
                     onClick={onSignIn}
-                    className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-full bg-light-primary-container dark:bg-dark-primary-container text-white text-xs font-semibold hover:opacity-95 transition-opacity cursor-pointer"
+                    className="m3-ripple w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-full bg-light-primary-container dark:bg-dark-primary-container text-white text-xs font-semibold hover:opacity-95 shadow-sm transition-opacity cursor-pointer"
                   >
                     <LogIn className="w-3.5 h-3.5" />
                     <span>Sign in with Bansify Account</span>
-                  </button>
+                  </motion.button>
                 </div>
               )}
 
@@ -294,10 +328,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </a>
               </div>
             </div>
-          </section>
+          </motion.section>
 
           {/* APPEARANCE & DISPLAY */}
-          <section className="space-y-2.5">
+          <motion.section {...sectionMotion(0.06)} className="space-y-2.5">
             <h2 className="px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-light-primary dark:text-dark-primary">
               Appearance &amp; Display
             </h2>
@@ -305,11 +339,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="rounded-[20px] overflow-hidden flex flex-col gap-[2px]">
               <button
                 type="button"
+                onPointerDown={spawnRipple}
                 onClick={onToggleTheme}
-                className="w-full text-left flex items-center gap-3.5 p-4 rounded-t-[20px] rounded-b-[4px] bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition-colors cursor-pointer"
+                className="m3-ripple w-full text-left flex items-center gap-3.5 p-4 rounded-t-[20px] rounded-b-[4px] bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high active:scale-[0.995] transition-all cursor-pointer"
               >
                 <span className="w-10 h-10 rounded-xl bg-card-rose text-on-card-rose flex items-center justify-center shrink-0">
-                  {isDarkMode ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
+                  <AnimatedThemeIcon isDark={isDarkMode} className="w-5 h-5" strokeWidth={2} />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-semibold">Dark theme</span>
@@ -322,8 +357,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               <button
                 type="button"
+                onPointerDown={spawnRipple}
                 onClick={onToggleGridView}
-                className="w-full text-left flex items-center gap-3.5 p-4 rounded-[4px] bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition-colors cursor-pointer"
+                className="m3-ripple w-full text-left flex items-center gap-3.5 p-4 rounded-[4px] bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high active:scale-[0.995] transition-all cursor-pointer"
               >
                 <span className="w-10 h-10 rounded-xl bg-card-purple text-on-card-purple flex items-center justify-center shrink-0">
                   <LayoutGrid className="w-5 h-5" />
@@ -339,8 +375,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               <button
                 type="button"
+                onPointerDown={spawnRipple}
                 onClick={onToggleSplitView}
-                className="w-full text-left flex items-center gap-3.5 p-4 rounded-t-[4px] rounded-b-[20px] bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition-colors cursor-pointer"
+                className="m3-ripple w-full text-left flex items-center gap-3.5 p-4 rounded-t-[4px] rounded-b-[20px] bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high active:scale-[0.995] transition-all cursor-pointer"
               >
                 <span className="w-10 h-10 rounded-xl bg-card-blue text-on-card-blue flex items-center justify-center shrink-0">
                   <Columns2 className="w-5 h-5" />
@@ -354,10 +391,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <PillSwitch checked={isSplitView} />
               </button>
             </div>
-          </section>
+          </motion.section>
 
           {/* SYNC & BACKUP */}
-          <section className="space-y-2.5">
+          <motion.section {...sectionMotion(0.1)} className="space-y-2.5">
             <h2 className="px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-light-primary dark:text-dark-primary">
               {account ? 'Sync, Storage & Backup' : 'Backup & Data'}
             </h2>
@@ -367,8 +404,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <>
                   <button
                     type="button"
+                    onPointerDown={spawnRipple}
                     onClick={() => onUpdateSyncPrefs({ syncEnabled: !syncPrefs.syncEnabled })}
-                    className="w-full text-left flex items-center gap-3.5 p-4 bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition-colors cursor-pointer"
+                    className="m3-ripple w-full text-left flex items-center gap-3.5 p-4 rounded-[4px] bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high active:scale-[0.995] transition-all cursor-pointer"
                   >
                     <span className="w-10 h-10 rounded-xl bg-card-mint text-on-card-mint flex items-center justify-center shrink-0">
                       <Cloud className="w-5 h-5" />
@@ -384,8 +422,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                   <button
                     type="button"
+                    onPointerDown={spawnRipple}
                     onClick={() => onUpdateSyncPrefs({ autoSync: !syncPrefs.autoSync })}
-                    className="w-full text-left flex items-center gap-3.5 p-4 bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition-colors cursor-pointer"
+                    className="m3-ripple w-full text-left flex items-center gap-3.5 p-4 rounded-[4px] bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high active:scale-[0.995] transition-all cursor-pointer"
                   >
                     <span className="w-10 h-10 rounded-xl bg-card-cyan text-on-card-cyan flex items-center justify-center shrink-0">
                       <RefreshCw className="w-5 h-5" />
@@ -399,7 +438,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <PillSwitch checked={syncPrefs.autoSync} />
                   </button>
 
-                  <div className="flex items-center justify-between gap-3.5 p-4 bg-light-surface-container dark:bg-dark-surface-container">
+                  <div className="flex items-center justify-between gap-3.5 p-4 rounded-[4px] bg-light-surface-container dark:bg-dark-surface-container">
                     <div className="flex items-center gap-3.5 min-w-0">
                       <span className="w-10 h-10 rounded-xl bg-card-peach text-on-card-peach flex items-center justify-center shrink-0">
                         <Trash2 className="w-5 h-5" />
@@ -424,7 +463,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
 
                   {quota && (
-                    <div className="p-4 bg-light-surface-container dark:bg-dark-surface-container space-y-2.5">
+                    <div className="p-4 rounded-[4px] bg-light-surface-container dark:bg-dark-surface-container space-y-2.5">
                       <div className="flex items-center gap-3.5">
                         <span className="w-10 h-10 rounded-xl bg-card-blue text-on-card-blue flex items-center justify-center shrink-0">
                           <HardDrive className="w-5 h-5" />
@@ -437,9 +476,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         </div>
                       </div>
                       <div className="h-2 rounded-full bg-light-surface-container-highest dark:bg-dark-surface-container-highest overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-card-mint transition-all"
-                          style={{ width: `${quotaPct}%` }}
+                        <motion.div
+                          initial={{ width: 0 }}
+                          animate={{ width: `${quotaPct}%` }}
+                          transition={SPRING_GENTLE}
+                          className="h-full rounded-full bg-card-mint"
                         />
                       </div>
                     </div>
@@ -449,8 +490,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               <button
                 type="button"
+                onPointerDown={spawnRipple}
                 onClick={onExportAllNotes}
-                className="w-full text-left flex items-center gap-3.5 p-4 bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition-colors cursor-pointer"
+                className="m3-ripple w-full text-left flex items-center gap-3.5 p-4 rounded-[4px] bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high active:scale-[0.995] transition-all cursor-pointer"
               >
                 <span className="w-10 h-10 rounded-xl bg-card-blue text-on-card-blue flex items-center justify-center shrink-0">
                   <Download className="w-5 h-5" />
@@ -465,8 +507,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               <button
                 type="button"
+                onPointerDown={spawnRipple}
                 onClick={() => importRef.current?.click()}
-                className="w-full text-left flex items-center gap-3.5 p-4 bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition-colors cursor-pointer"
+                className="m3-ripple w-full text-left flex items-center gap-3.5 p-4 rounded-[4px] bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high active:scale-[0.995] transition-all cursor-pointer"
               >
                 <span className="w-10 h-10 rounded-xl bg-card-mint text-on-card-mint flex items-center justify-center shrink-0">
                   <Upload className="w-5 h-5" />
@@ -494,8 +537,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {trashCount > 0 && (
                 <button
                   type="button"
+                  onPointerDown={spawnRipple}
                   onClick={onEmptyTrash}
-                  className="w-full text-left flex items-center gap-3.5 p-4 bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition-colors cursor-pointer"
+                  className="m3-ripple w-full text-left flex items-center gap-3.5 p-4 rounded-[4px] bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high active:scale-[0.995] transition-all cursor-pointer"
                 >
                   <span className="w-10 h-10 rounded-xl bg-card-rose text-on-card-rose flex items-center justify-center shrink-0">
                     <Trash2 className="w-5 h-5" />
@@ -514,8 +558,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {!account && (
                 <button
                   type="button"
+                  onPointerDown={spawnRipple}
                   onClick={onResetSampleNotes}
-                  className="w-full text-left flex items-center gap-3.5 p-4 bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition-colors cursor-pointer"
+                  className="m3-ripple w-full text-left flex items-center gap-3.5 p-4 rounded-[4px] bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high active:scale-[0.995] transition-all cursor-pointer"
                 >
                   <span className="w-10 h-10 rounded-xl bg-card-peach text-on-card-peach flex items-center justify-center shrink-0">
                     <RotateCcw className="w-5 h-5" />
@@ -529,10 +574,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
               )}
             </div>
-          </section>
+          </motion.section>
 
           {/* ABOUT */}
-          <section className="space-y-2.5">
+          <motion.section {...sectionMotion(0.14)} className="space-y-2.5">
             <h2 className="px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-light-primary dark:text-dark-primary">
               About
             </h2>
@@ -548,7 +593,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </p>
               </div>
             </div>
-          </section>
+          </motion.section>
 
           <p className="pt-2 text-center text-xs font-medium text-light-on-surface-variant dark:text-dark-on-surface-variant">
             Made in India · Part of the Bansify ecosystem
