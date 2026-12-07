@@ -1,0 +1,139 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-success: #1A7F42;
+  --color-on-success: #FFFFFF;
+
+  --color-card-blue: #D3E2FC;
+  --color-on-card-blue: #0D3D7A;
+  --color-card-purple: #E8D5FC;
+  --color-on-card-purple: #4B1C80;
+  --color-card-cyan: #CDEAF4;
+  --color-on-card-cyan: #0C5166;
+  --color-card-peach: #F3DDC4;
+  --color-on-card-peach: #63380A;
+  --color-card-mint: #CDEFD8;
+  --color-on-card-mint: #115C2D;
+  --color-card-rose: #F6D4E3;
+  --color-on-card-rose: #741945;
+
+  --color-light-primary: #4B46C8;
+  --color-light-on-primary: #FFFFFF;
+  --color-light-primary-container: #4B46C8;
+  --color-light-on-primary-container: #FFFFFF;
+  --color-light-secondary: #5B5887;
+  --color-light-on-secondary: #FFFFFF;
+  --color-light-secondary-container: #E4E1F7;
+  --color-light-on-secondary-container: #2D2A5E;
+  --color-light-tertiary: #7D4E2D;
+  --color-light-on-tertiary: #FFFFFF;
+  --color-light-tertiary-container: #F3DDC4;
+  --color-light-on-tertiary-container: #63380A;
+  --color-light-error: #BA1A1A;
+  --color-light-on-error: #FFFFFF;
+  --color-light-error-container: #FFDAD6;
+  --color-light-on-error-container: #93000A;
+  --color-light-background: #F7F5FA;
+  --color-light-on-background: #1C1B22;
+  --color-light-surface: #F7F5FA;
+  --color-light-surface-dim: #E8E5F0;
+  --color-light-surface-bright: #FFFFFF;
+  --color-light-surface-container-lowest: #FFFFFF;
+  --color-light-surface-container-low: #F1EFF7;
+  --color-light-surface-container: #ECEAF3;
+  --color-light-surface-container-high: #E4E1EC;
+  --color-light-surface-container-highest: #DDD9E7;
+  --color-light-on-surface: #1C1B22;
+  --color-light-surface-variant: #E4E1EC;
+  --color-light-on-surface-variant: #53515E;
+  --color-light-outline: #7A7787;
+  --color-light-outline-variant: #D0CCD9;
+
+  --color-dark-primary: #C2C0FF;
+  --color-dark-on-primary: #1D1779;
+  --color-dark-primary-container: #4B46C8;
+  --color-dark-on-primary-container: #FFFFFF;
+  --color-dark-secondary: #C6C3F0;
+  --color-dark-on-secondary: #2D2A54;
+  --color-dark-secondary-container: #3D3A69;
+  --color-dark-on-secondary-container: #E4E1F7;
+  --color-dark-tertiary: #FFB885;
+  --color-dark-on-tertiary: #4E2605;
+  --color-dark-tertiary-container: #6A3912;
+  --color-dark-on-tertiary-container: #FFE1CC;
+  --color-dark-error: #FFB4AB;
+  --color-dark-on-error: #690005;
+  --color-dark-error-container: #93000A;
+  --color-dark-on-error-container: #FFDAD6;
+  --color-dark-background: #121118;
+  --color-dark-on-background: #E6E3EE;
+  --color-dark-surface: #121118;
+  --color-dark-surface-dim: #121118;
+  --color-dark-surface-bright: #383641;
+  --color-dark-surface-container-lowest: #0D0C12;
+  --color-dark-surface-container-low: #1B1A22;
+  --color-dark-surface-container: #201E28;
+  --color-dark-surface-container-high: #2A2833;
+  --color-dark-surface-container-highest: #35333E;
+  --color-dark-on-surface: #E6E3EE;
+  --color-dark-surface-variant: #464452;
+  --color-dark-on-surface-variant: #C7C4D3;
+  --color-dark-outline: #918E9E;
+  --color-dark-outline-variant: #464452;
+
+  --font-display: "Space Grotesk", sans-serif;
+  --font-headline: "Space Grotesk", sans-serif;
+  --font-title: "Space Grotesk", sans-serif;
+  --font-body: "Instrument Sans", sans-serif;
+  --font-label: "Instrument Sans", sans-serif;
+  --font-mono: "Source Code Pro", monospace;
+}
+
+.material-symbols-outlined {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  line-height: 1 !important;
+  box-sizing: content-box;
+  overflow: hidden;
+  white-space: nowrap;
+  direction: ltr;
+  vertical-align: middle;
+  user-select: none;
+}
+
+.material-filled {
+  font-variation-settings: 'FILL' 1, 'wght' 500, 'GRAD' 0, 'opsz' 24;
+}
+
+.icon-sm {
+  font-size: 18px;
+}
+
+.icon-md {
+  font-size: 20px;
+}
+
+.icon-lg {
+  font-size: 24px;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(145, 142, 158, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(145, 142, 158, 0.45);
+}

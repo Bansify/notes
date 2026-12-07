@@ -1,0 +1,745 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useEffect, useMemo, useState } from 'react';
+import { AccountModal } from './components/AccountModal';
+import { NoteCard } from './components/NoteCard';
+import { NoteEditor } from './components/NoteEditor';
+import { ScallopedBadge } from './components/ScallopedBadge';
+import { VoiceRecorderModal } from './components/VoiceRecorderModal';
+import {
+  CATEGORY_DEFAULT_COLOR,
+  CATEGORY_ICONS,
+  INITIAL_NOTES,
+  Note,
+  NoteCategory,
+} from './types';
+
+type FilterTab =
+  | 'All'
+  | 'Pinned'
+  | 'Product'
+  | 'Design'
+  | 'Personal'
+  | 'Dev'
+  | 'Reading'
+  | 'Travel'
+  | 'Archived'
+  | 'Trash';
+
+const STORAGE_KEY = 'bansify_notes_vault_v1';
+const THEME_STORAGE_KEY = 'bansify_notes_theme_v1';
+
+export default function App() {
+  const [notes, setNotes] = useState<Note[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed;
+        }
+      }
+    } catch {
+      // fallback to INITIAL_NOTES
+    }
+    return INITIAL_NOTES;
+  });
+
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      return saved ? saved === 'dark' : true;
+    } catch {
+      return true;
+    }
+  });
+
+  const [selectedNoteId, setSelectedNoteId] = useState<string>(
+    INITIAL_NOTES[0].id
+  );
+  const [isMobileEditorOpen, setIsMobileEditorOpen] = useState<boolean>(false);
+  const [activeFilter, setActiveFilter] = useState<FilterTab>('All');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [isGridView, setIsGridView] = useState<boolean>(true);
+  const [isVoiceModalOpen, setIsVoiceModalOpen] = useState<boolean>(false);
+  const [isAccountModalOpen, setIsAccountModalOpen] = useState<boolean>(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
+    } catch {
+      // ignore quota errors
+    }
+  }, [notes]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (isDarkMode) {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, isDarkMode ? 'dark' : 'light');
+    } catch {
+      // ignore
+    }
+  }, [isDarkMode]);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+  };
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const timer = window.setTimeout(() => setToastMessage(null), 2800);
+    return () => clearTimeout(timer);
+  }, [toastMessage]);
+
+  const activeNotes = useMemo(
+    () => notes.filter((n) => !n.trashed && !n.archived),
+    [notes]
+  );
+
+  const filteredNotes = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+
+    return notes
+      .filter((note) => {
+        if (activeFilter === 'Trash') return note.trashed;
+        if (activeFilter === 'Archived') return note.archived && !note.trashed;
+        if (note.trashed || note.archived) return false;
+
+        if (activeFilter === 'Pinned') return note.pinned;
+        if (activeFilter !== 'All') return note.category === activeFilter;
+        return true;
+      })
+      .filter((note) => {
+        if (!q) return true;
+        const inTitle = note.title.toLowerCase().includes(q);
+        const inBody = note.body.toLowerCase().includes(q);
+        const inCategory = note.category.toLowerCase().includes(q);
+        const inTags = note.tags.some((t) => t.toLowerCase().includes(q));
+        const inChecklist = note.checklist.some((c) =>
+          c.text.toLowerCase().includes(q)
+        );
+        const inCallouts = note.callouts.some(
+          (c) =>
+            c.label.toLowerCase().includes(q) ||
+            c.code.toLowerCase().includes(q)
+        );
+        return (
+          inTitle ||
+          inBody ||
+          inCategory ||
+          inTags ||
+          inChecklist ||
+          inCallouts
+        );
+      })
+      .sort((a, b) => b.updatedTimestamp - a.updatedTimestamp);
+  }, [notes, activeFilter, searchQuery]);
+
+  const pinnedNotes = useMemo(
+    () => filteredNotes.filter((n) => n.pinned),
+    [filteredNotes]
+  );
+
+  const recentNotes = useMemo(
+    () =>
+      activeFilter === 'Pinned'
+        ? []
+        : filteredNotes.filter((n) => !n.pinned),
+    [filteredNotes, activeFilter]
+  );
+
+  const selectedNote = useMemo(
+    () =>
+      notes.find((n) => n.id === selectedNoteId) ||
+      filteredNotes[0] ||
+      notes[0],
+    [notes, selectedNoteId, filteredNotes]
+  );
+
+  const handleSelectNote = (noteId: string) => {
+    setSelectedNoteId(noteId);
+    setIsMobileEditorOpen(true);
+  };
+
+  const handleUpdateNote = (updatedNote: Note) => {
+    setNotes((prev) =>
+      prev.map((n) => (n.id === updatedNote.id ? updatedNote : n))
+    );
+  };
+
+  const handleTogglePin = (e: React.MouseEvent, noteId: string) => {
+    e.stopPropagation();
+    setNotes((prev) =>
+      prev.map((n) =>
+        n.id === noteId
+          ? {
+              ...n,
+              pinned: !n.pinned,
+              updatedAt: 'Just now',
+              updatedTimestamp: Date.now(),
+            }
+          : n
+      )
+    );
+  };
+
+  const handleToggleCheckItemOnCard = (
+    e: React.MouseEvent,
+    noteId: string,
+    itemId: string
+  ) => {
+    e.stopPropagation();
+    setNotes((prev) =>
+      prev.map((n) => {
+        if (n.id !== noteId) return n;
+        return {
+          ...n,
+          checklist: n.checklist.map((item) =>
+            item.id === itemId ? { ...item, checked: !item.checked } : item
+          ),
+          updatedAt: 'Just now',
+          updatedTimestamp: Date.now(),
+        };
+      })
+    );
+  };
+
+  const handleCreateNote = (withChecklist = false) => {
+    const defaultCat: NoteCategory =
+      activeFilter !== 'All' &&
+      activeFilter !== 'Pinned' &&
+      activeFilter !== 'Archived' &&
+      activeFilter !== 'Trash'
+        ? (activeFilter as NoteCategory)
+        : 'Product';
+
+    const newNote: Note = {
+      id: `note-${Date.now()}`,
+      title: withChecklist ? 'New Launch Checklist' : 'Untitled Note',
+      category: defaultCat,
+      color: CATEGORY_DEFAULT_COLOR[defaultCat] || 'mint',
+      icon: withChecklist ? 'checklist' : CATEGORY_ICONS[defaultCat],
+      pinned: activeFilter === 'Pinned',
+      archived: false,
+      trashed: false,
+      locked: false,
+      checklistTitle: 'Action milestones',
+      checklist: withChecklist
+        ? [
+            { id: `chk-${Date.now()}-1`, text: 'Draft initial specification', checked: false },
+            { id: `chk-${Date.now()}-2`, text: 'Review design tokens', checked: false },
+          ]
+        : [],
+      body: '',
+      callouts: [],
+      tags: [defaultCat.toLowerCase()],
+      attachments: [],
+      voiceMemos: [],
+      updatedAt: 'Just now',
+      updatedTimestamp: Date.now(),
+    };
+
+    setNotes((prev) => [newNote, ...prev]);
+    setSelectedNoteId(newNote.id);
+    setIsMobileEditorOpen(true);
+    showToast(withChecklist ? 'Created new checklist' : 'Created new note');
+  };
+
+  const handleDeleteNote = (noteId: string) => {
+    const target = notes.find((n) => n.id === noteId);
+    if (!target) return;
+
+    if (target.trashed) {
+      const remaining = notes.filter((n) => n.id !== noteId);
+      setNotes(remaining);
+      if (remaining.length > 0) {
+        setSelectedNoteId(remaining[0].id);
+      }
+      showToast('Permanently deleted note');
+    } else {
+      setNotes((prev) =>
+        prev.map((n) =>
+          n.id === noteId ? { ...n, trashed: true, pinned: false } : n
+        )
+      );
+      const nextNote = notes.find((n) => n.id !== noteId && !n.trashed);
+      if (nextNote) setSelectedNoteId(nextNote.id);
+      setIsMobileEditorOpen(false);
+      showToast('Moved note to Trash');
+    }
+  };
+
+  const handleDuplicateNote = (note: Note) => {
+    const copy: Note = {
+      ...note,
+      id: `note-${Date.now()}`,
+      title: `${note.title} (Copy)`,
+      updatedAt: 'Just now',
+      updatedTimestamp: Date.now(),
+    };
+    setNotes((prev) => [copy, ...prev]);
+    setSelectedNoteId(copy.id);
+    showToast('Duplicated note');
+  };
+
+  const handleSaveVoiceMemo = (transcript: string, durationSec: number) => {
+    if (!selectedNote) return;
+    const newMemo = {
+      id: `vm-${Date.now()}`,
+      durationSec,
+      transcript,
+      timestamp: 'Just now',
+    };
+    const updated: Note = {
+      ...selectedNote,
+      voiceMemos: [...selectedNote.voiceMemos, newMemo],
+      body: selectedNote.body
+        ? `${selectedNote.body}\n\n${transcript}`
+        : transcript,
+      updatedAt: 'Just now',
+      updatedTimestamp: Date.now(),
+    };
+    handleUpdateNote(updated);
+    showToast('Voice note transcribed & attached');
+  };
+
+  const handleExportAllNotes = () => {
+    const blob = new Blob([JSON.stringify(notes, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'bansify-notes-vault-backup.json';
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Exported Bansify Vault backup');
+  };
+
+  const handleResetSampleNotes = () => {
+    setNotes(INITIAL_NOTES);
+    setSelectedNoteId(INITIAL_NOTES[0].id);
+    setActiveFilter('All');
+    setSearchQuery('');
+    showToast('Restored default Bansify Notes');
+  };
+
+  const completedTasksCount = useMemo(
+    () =>
+      activeNotes.reduce(
+        (acc, n) => acc + n.checklist.filter((c) => c.checked).length,
+        0
+      ),
+    [activeNotes]
+  );
+
+  const filterChips: { id: FilterTab; label: string; count?: number }[] = [
+    { id: 'All', label: 'All', count: activeNotes.length },
+    {
+      id: 'Pinned',
+      label: 'Pinned',
+      count: activeNotes.filter((n) => n.pinned).length,
+    },
+    { id: 'Product', label: 'Product' },
+    { id: 'Design', label: 'Design' },
+    { id: 'Personal', label: 'Personal' },
+    { id: 'Dev', label: 'Dev' },
+    { id: 'Reading', label: 'Reading' },
+    { id: 'Travel', label: 'Travel' },
+    {
+      id: 'Archived',
+      label: 'Archive',
+      count: notes.filter((n) => n.archived && !n.trashed).length,
+    },
+    {
+      id: 'Trash',
+      label: 'Trash',
+      count: notes.filter((n) => n.trashed).length,
+    },
+  ];
+
+  return (
+    <div className="min-h-screen w-full bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface font-body antialiased selection:bg-dark-primary selection:text-dark-on-primary transition-colors duration-200">
+      {/* Main Responsive Workspace Container */}
+      <div className="max-w-7xl mx-auto min-h-screen flex flex-col lg:grid lg:grid-cols-12 lg:gap-6 lg:px-6 lg:py-5 relative">
+        {/* LEFT COLUMN: All Notes Bento Feed (Full width on mobile when editor closed, 5 cols on desktop) */}
+        <div
+          className={`lg:col-span-5 xl:col-span-5 flex flex-col bg-light-surface dark:bg-dark-surface relative overflow-hidden lg:rounded-[28px] lg:border lg:border-light-outline-variant/40 lg:dark:border-dark-outline-variant/40 ${
+            isMobileEditorOpen ? 'hidden lg:flex' : 'flex min-h-screen lg:min-h-[840px]'
+          }`}
+        >
+          {/* Top-Right Subtle Scalloped Watermark */}
+          <ScallopedBadge
+            variant="watermark"
+            className="absolute -top-8 -right-10 w-56 h-56 text-light-on-surface dark:text-dark-on-surface opacity-5"
+          />
+
+          {/* Expressive Brand Header & Search */}
+          <header className="relative z-10 px-4 sm:px-5 pt-4 pb-2 flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="relative w-11 h-11 flex items-center justify-center shrink-0">
+                  <ScallopedBadge className="absolute inset-0 w-full h-full text-card-purple" />
+                  <span
+                    className="material-symbols-outlined icon-md text-on-card-purple relative z-10"
+                    aria-hidden="true"
+                  >
+                    edit_note
+                  </span>
+                </div>
+                <div className="flex flex-col">
+                  <h1 className="font-headline text-[22px] leading-[28px] tracking-[-0.15px] font-medium text-light-on-surface dark:text-dark-on-surface">
+                    Bansify <span className="text-on-card-purple dark:text-card-purple">Notes</span>
+                  </h1>
+                  <span className="font-body text-[13px] leading-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    Capture thoughts, checklists &amp; specs
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {/* Theme Toggle */}
+                <button
+                  type="button"
+                  onClick={() => setIsDarkMode(!isDarkMode)}
+                  aria-label="Toggle dark or light surface"
+                  title={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                  className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors cursor-pointer"
+                >
+                  <span className="material-symbols-outlined icon-md" aria-hidden="true">
+                    {isDarkMode ? 'light_mode' : 'dark_mode'}
+                  </span>
+                </button>
+
+                {/* Grid / List View Toggle */}
+                <button
+                  type="button"
+                  onClick={() => setIsGridView(!isGridView)}
+                  aria-label="Toggle grid view"
+                  title={isGridView ? 'Switch to List View' : 'Switch to Bento Grid View'}
+                  className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors cursor-pointer"
+                >
+                  <span className="material-symbols-outlined icon-md" aria-hidden="true">
+                    {isGridView ? 'grid_view' : 'view_agenda'}
+                  </span>
+                </button>
+
+                {/* Pawan Gothwad Account Scalloped Avatar */}
+                <button
+                  type="button"
+                  onClick={() => setIsAccountModalOpen(true)}
+                  aria-label="Pawan Gothwad account"
+                  title="Pawan Gothwad Vault & Settings"
+                  className="relative inline-flex items-center justify-center w-10 h-10 hover:opacity-90 transition-opacity cursor-pointer"
+                >
+                  <ScallopedBadge className="absolute inset-0 w-full h-full text-light-surface-container dark:text-dark-surface-container" />
+                  <span className="relative z-10 w-7 h-7 rounded-full bg-dark-primary-container text-dark-on-primary-container flex items-center justify-center">
+                    <span className="font-label text-xs font-semibold">P</span>
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* Search Pill */}
+            <form
+              role="search"
+              onSubmit={(e) => e.preventDefault()}
+              className="w-full flex items-center gap-2 rounded-full bg-light-surface-container dark:bg-dark-surface-container px-2 py-1 focus-within:ring-2 focus-within:ring-light-primary dark:focus-within:ring-dark-primary transition-all"
+            >
+              <span className="w-9 h-9 rounded-full bg-card-purple text-on-card-purple flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined icon-md" aria-hidden="true">
+                  search
+                </span>
+              </span>
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label="Search notes, tags and checklists"
+                placeholder="Search notes, tags & checklists"
+                className="w-full bg-transparent border-0 p-0 font-body text-[14px] leading-[20px] text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant focus:outline-none focus:ring-0"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface"
+                >
+                  <span className="material-symbols-outlined icon-sm">close</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsVoiceModalOpen(true)}
+                aria-label="Voice note"
+                title="Dictate voice note"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface shrink-0 transition-colors cursor-pointer"
+              >
+                <span className="material-symbols-outlined icon-md" aria-hidden="true">
+                  mic
+                </span>
+              </button>
+            </form>
+
+            {/* Filter Chips */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+              {filterChips.map((chip) => {
+                if (
+                  (chip.id === 'Archived' || chip.id === 'Trash') &&
+                  chip.count === 0 &&
+                  activeFilter !== chip.id
+                ) {
+                  return null;
+                }
+                const isActive = activeFilter === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setActiveFilter(chip.id)}
+                    className={`px-3 py-1 rounded-full shrink-0 transition-colors duration-150 cursor-pointer whitespace-nowrap ${
+                      isActive
+                        ? 'bg-card-mint text-on-card-mint'
+                        : 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+                    }`}
+                  >
+                    <span className="font-label text-[12px] leading-[16px] font-semibold tabular-nums">
+                      {chip.label}
+                      {typeof chip.count === 'number' ? ` ${chip.count}` : ''}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </header>
+
+          {/* Main Notes Feed Content */}
+          <main className="relative z-10 flex-1 px-4 sm:px-5 pt-1 pb-24 flex flex-col gap-6 overflow-y-auto">
+            {filteredNotes.length === 0 ? (
+              <div className="my-auto py-12 px-4 rounded-[24px] bg-light-surface-container dark:bg-dark-surface-container flex flex-col items-center justify-center text-center gap-3">
+                <div className="relative w-12 h-12 flex items-center justify-center">
+                  <ScallopedBadge className="absolute inset-0 w-full h-full text-card-purple" />
+                  <span className="material-symbols-outlined icon-md text-on-card-purple relative z-10">
+                    note_stack
+                  </span>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <h2 className="font-headline text-base font-medium">
+                    No notes match this view
+                  </h2>
+                  <p className="font-body text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant max-w-xs">
+                    {searchQuery
+                      ? `Nothing found for "${searchQuery}". Try another keyword or create a fresh note.`
+                      : 'Capture a new thought, checklist, or technical specification.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    handleCreateNote(false);
+                  }}
+                  className="mt-1 px-4 py-2 rounded-full bg-card-mint text-on-card-mint font-label text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined icon-sm">add</span>
+                  <span>Create note</span>
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* Pinned Expressive Pastel Cards */}
+                {pinnedNotes.length > 0 && (
+                  <section
+                    className="flex flex-col gap-2"
+                    aria-labelledby="pinned-heading"
+                  >
+                    <div className="flex items-center justify-between px-1">
+                      <h2
+                        id="pinned-heading"
+                        className="font-headline text-[14px] leading-[20px] font-semibold text-on-card-peach dark:text-card-peach"
+                      >
+                        Pinned
+                      </h2>
+                      <span className="font-mono text-[12px] leading-[16px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                        {pinnedNotes.length}{' '}
+                        {pinnedNotes.length === 1 ? 'note' : 'notes'}
+                      </span>
+                    </div>
+
+                    <div
+                      className={
+                        isGridView
+                          ? 'grid grid-cols-2 items-stretch gap-2.5'
+                          : 'flex flex-col gap-2.5'
+                      }
+                    >
+                      {pinnedNotes.map((note) => (
+                        <NoteCard
+                          key={note.id}
+                          note={note}
+                          variant="pastel-pinned"
+                          isSelected={selectedNote?.id === note.id}
+                          onSelect={handleSelectNote}
+                          onTogglePin={handleTogglePin}
+                          onToggleCheckItem={handleToggleCheckItemOnCard}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* All Notes Tonal Bento Grid */}
+                {recentNotes.length > 0 && (
+                  <section
+                    className="flex flex-col gap-2"
+                    aria-labelledby="all-notes-heading"
+                  >
+                    <div className="flex items-center justify-between px-1">
+                      <h2
+                        id="all-notes-heading"
+                        className="font-headline text-[14px] leading-[20px] font-semibold text-light-on-surface-variant dark:text-dark-on-surface-variant"
+                      >
+                        {activeFilter === 'Trash'
+                          ? 'Trashed notes'
+                          : activeFilter === 'Archived'
+                          ? 'Archived notes'
+                          : 'Recent notes'}
+                      </h2>
+                      <span className="font-mono text-[12px] leading-[16px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                        {recentNotes.length} more
+                      </span>
+                    </div>
+
+                    <div
+                      className={
+                        isGridView
+                          ? 'grid grid-cols-2 items-stretch gap-2.5'
+                          : 'flex flex-col gap-2.5'
+                      }
+                    >
+                      {recentNotes.map((note) => (
+                        <NoteCard
+                          key={note.id}
+                          note={note}
+                          variant="tonal-bento"
+                          isSelected={selectedNote?.id === note.id}
+                          onSelect={handleSelectNote}
+                          onTogglePin={handleTogglePin}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </>
+            )}
+          </main>
+
+          {/* Floating Quick Create Dock */}
+          <div className="sticky lg:absolute bottom-4 right-4 z-20 ml-auto pr-4 lg:pr-0 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleCreateNote(true)}
+              aria-label="New checklist"
+              title="New checklist note"
+              className="inline-flex items-center justify-center w-11 h-11 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-highest dark:hover:bg-dark-surface-container-highest shadow-lg transition-colors cursor-pointer"
+            >
+              <span className="material-symbols-outlined icon-md" aria-hidden="true">
+                check_box
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleCreateNote(false)}
+              className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-card-mint text-on-card-mint hover:opacity-95 shadow-lg transition-opacity cursor-pointer"
+            >
+              <span className="material-symbols-outlined icon-md" aria-hidden="true">
+                add
+              </span>
+              <span className="font-label text-[14px] leading-[20px] font-semibold">
+                New note
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* RIGHT COLUMN: Contextual Note Editor Canvas (Full screen on mobile when open, 7 cols on desktop) */}
+        <div
+          className={`lg:col-span-7 xl:col-span-7 ${
+            isMobileEditorOpen ? 'flex flex-col min-h-screen lg:min-h-0' : 'hidden lg:flex lg:flex-col'
+          }`}
+        >
+          {selectedNote ? (
+            <NoteEditor
+              note={selectedNote}
+              onBack={() => setIsMobileEditorOpen(false)}
+              onUpdateNote={handleUpdateNote}
+              onDeleteNote={handleDeleteNote}
+              onDuplicateNote={handleDuplicateNote}
+              onOpenVoiceModal={() => setIsVoiceModalOpen(true)}
+              onShowToast={showToast}
+            />
+          ) : (
+            <div className="h-full min-h-[820px] rounded-[28px] bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/40 dark:border-dark-outline-variant/40 flex flex-col items-center justify-center p-8 text-center gap-3">
+              <div className="relative w-14 h-14 flex items-center justify-center">
+                <ScallopedBadge className="absolute inset-0 w-full h-full text-card-peach" />
+                <span className="material-symbols-outlined icon-lg text-on-card-peach relative z-10">
+                  edit_note
+                </span>
+              </div>
+              <h2 className="font-headline text-xl font-medium">
+                Select or create a Bansify Note
+              </h2>
+              <p className="font-body text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant max-w-sm">
+                Choose any pastel pinned card or tonal Bento note on the left, or start a fresh checklist.
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Voice Note Dictation Modal */}
+      <VoiceRecorderModal
+        isOpen={isVoiceModalOpen}
+        onClose={() => setIsVoiceModalOpen(false)}
+        onSaveVoiceMemo={handleSaveVoiceMemo}
+      />
+
+      {/* Account & Vault Settings Modal */}
+      <AccountModal
+        isOpen={isAccountModalOpen}
+        onClose={() => setIsAccountModalOpen(false)}
+        isDarkMode={isDarkMode}
+        onToggleTheme={() => setIsDarkMode(!isDarkMode)}
+        totalNotes={activeNotes.length}
+        pinnedCount={activeNotes.filter((n) => n.pinned).length}
+        completedTasksCount={completedTasksCount}
+        onExportAllNotes={handleExportAllNotes}
+        onResetSampleNotes={handleResetSampleNotes}
+      />
+
+      {/* Tactile Toast Feedback Banner */}
+      {toastMessage && (
+        <div
+          role="status"
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-light-inverse-surface dark:bg-dark-inverse-surface text-light-inverse-on-surface dark:text-dark-inverse-on-surface font-label text-xs font-semibold shadow-xl flex items-center gap-2 animate-fade-in"
+        >
+          <span className="material-symbols-outlined text-[16px] text-card-mint">
+            check_circle
+          </span>
+          <span>{toastMessage}</span>
+        </div>
+      )}
+    </div>
+  );
+}

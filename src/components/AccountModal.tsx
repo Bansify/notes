@@ -1,0 +1,188 @@
+import React from 'react';
+import { ScallopedBadge } from './ScallopedBadge';
+
+interface AccountModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  isDarkMode: boolean;
+  onToggleTheme: () => void;
+  totalNotes: number;
+  pinnedCount: number;
+  completedTasksCount: number;
+  onExportAllNotes: () => void;
+  onResetSampleNotes: () => void;
+}
+
+export const AccountModal: React.FC<AccountModalProps> = ({
+  isOpen,
+  onClose,
+  isDarkMode,
+  onToggleTheme,
+  totalNotes,
+  pinnedCount,
+  completedTasksCount,
+  onExportAllNotes,
+  onResetSampleNotes,
+}) => {
+  if (!isOpen) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="account-modal-title"
+    >
+      <div className="relative w-full max-w-md rounded-[28px] bg-light-surface-container-low dark:bg-dark-surface-container p-6 text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant/40 dark:border-dark-outline-variant/50 shadow-2xl overflow-hidden">
+        <ScallopedBadge
+          variant="watermark"
+          className="absolute -top-8 -right-8 w-44 h-44 text-card-peach opacity-10"
+        />
+
+        <div className="relative z-10 flex flex-col gap-5">
+          {/* Header Profile */}
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="relative w-12 h-12 flex items-center justify-center">
+                <ScallopedBadge className="absolute inset-0 w-full h-full text-card-purple" />
+                <span className="relative z-10 w-8 h-8 rounded-full bg-dark-primary-container text-dark-on-primary-container flex items-center justify-center font-label text-sm font-semibold">
+                  P
+                </span>
+              </div>
+              <div>
+                <h2
+                  id="account-modal-title"
+                  className="font-headline text-lg font-medium"
+                >
+                  Pawan Gothwad
+                </h2>
+                <p className="font-mono text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  bansifyofficial@gmail.com
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close account modal"
+              className="w-9 h-9 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface"
+            >
+              <span className="material-symbols-outlined icon-sm">close</span>
+            </button>
+          </div>
+
+          {/* Vault Metrics Bento */}
+          <div className="grid grid-cols-3 gap-2.5">
+            <div className="rounded-2xl bg-card-peach text-on-card-peach p-3 flex flex-col justify-between">
+              <span className="font-label text-xs font-semibold opacity-80">
+                Active Notes
+              </span>
+              <span className="font-headline text-2xl font-semibold tabular-nums mt-1">
+                {totalNotes}
+              </span>
+            </div>
+            <div className="rounded-2xl bg-card-purple text-on-card-purple p-3 flex flex-col justify-between">
+              <span className="font-label text-xs font-semibold opacity-80">
+                Pinned
+              </span>
+              <span className="font-headline text-2xl font-semibold tabular-nums mt-1">
+                {pinnedCount}
+              </span>
+            </div>
+            <div className="rounded-2xl bg-card-mint text-on-card-mint p-3 flex flex-col justify-between">
+              <span className="font-label text-xs font-semibold opacity-80">
+                Tasks Done
+              </span>
+              <span className="font-headline text-2xl font-semibold tabular-nums mt-1">
+                {completedTasksCount}
+              </span>
+            </div>
+          </div>
+
+          {/* Vault Encryption Info */}
+          <div className="rounded-2xl bg-light-surface-container dark:bg-dark-surface-container-high p-3.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="w-8 h-8 rounded-xl bg-card-cyan text-on-card-cyan flex items-center justify-center">
+                <span className="material-symbols-outlined icon-sm">
+                  enhanced_encryption
+                </span>
+              </span>
+              <div>
+                <div className="font-label text-xs font-semibold">
+                  Bansify Offline Vault Sync
+                </div>
+                <div className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  AES-256-GCM • Local Storage Persisted
+                </div>
+              </div>
+            </div>
+            <span className="font-mono text-xs text-on-card-mint dark:text-card-mint font-semibold">
+              Active
+            </span>
+          </div>
+
+          {/* Actions */}
+          <div className="flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              className="w-full px-4 py-3 rounded-2xl bg-light-surface-container dark:bg-dark-surface-container-high hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-highest flex items-center justify-between transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5">
+                <span className="material-symbols-outlined icon-md text-card-purple">
+                  {isDarkMode ? 'light_mode' : 'dark_mode'}
+                </span>
+                <span className="font-label text-sm font-medium">
+                  Appearance Mode
+                </span>
+              </div>
+              <span className="font-mono text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                {isDarkMode ? 'Dark Surface (#121118)' : 'Light Surface (#F7F5FA)'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onExportAllNotes}
+              className="w-full px-4 py-3 rounded-2xl bg-light-surface-container dark:bg-dark-surface-container-high hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-highest flex items-center justify-between transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5">
+                <span className="material-symbols-outlined icon-md text-card-blue">
+                  download
+                </span>
+                <span className="font-label text-sm font-medium">
+                  Export Vault Backup (.json)
+                </span>
+              </div>
+              <span className="material-symbols-outlined icon-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                chevron_right
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onResetSampleNotes();
+                onClose();
+              }}
+              className="w-full px-4 py-3 rounded-2xl bg-light-surface-container dark:bg-dark-surface-container-high hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-highest flex items-center justify-between transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5">
+                <span className="material-symbols-outlined icon-md text-card-peach">
+                  restart_alt
+                </span>
+                <span className="font-label text-sm font-medium">
+                  Restore Default Bansify Notes
+                </span>
+              </div>
+              <span className="material-symbols-outlined icon-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                chevron_right
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

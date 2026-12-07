@@ -1,0 +1,6 @@
+{
+  "name": "Bansify Notes",
+  "description": "An expressive, tactile pastel Bento notes workspace for capturing thoughts, interactive checklists, technical specs, and voice notes.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
