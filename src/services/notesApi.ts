@@ -56,13 +56,21 @@ export class NotesApiError extends Error {
   status: number;
   code: string;
   signinUrl?: string;
+  reauthUrl?: string;
 
-  constructor(status: number, code: string, signinUrl?: string, humanMessage?: string) {
+  constructor(
+    status: number,
+    code: string,
+    signinUrl?: string,
+    humanMessage?: string,
+    reauthUrl?: string,
+  ) {
     super(humanMessage || code);
     this.name = 'NotesApiError';
     this.status = status;
     this.code = code;
     this.signinUrl = signinUrl;
+    this.reauthUrl = reauthUrl;
   }
 }
 
@@ -71,6 +79,7 @@ interface ErrorPayload {
   error?: string;
   message?: string;
   signinUrl?: string;
+  reauthUrl?: string;
 }
 
 /**
@@ -128,7 +137,13 @@ function throwIfFailed(response: Response, payload: Record<string, unknown>, fal
     const err = payload as ErrorPayload;
     // Keep the server's human-readable message (it is curated, safe to show)
     // so the sync UI can say what actually happened instead of a bare code.
-    throw new NotesApiError(response.status, err.error || fallback, err.signinUrl, err.message);
+    throw new NotesApiError(
+      response.status,
+      err.error || fallback,
+      err.signinUrl,
+      err.message,
+      err.reauthUrl,
+    );
   }
 }
 
@@ -216,6 +231,69 @@ export async function getSessionMeta(signal?: AbortSignal): Promise<SessionMeta>
     throw new NotesApiError(response.status, 'session_meta_failed');
   }
   return payload as unknown as SessionMeta;
+}
+
+// ---------------------------------------------------------------------------
+// Multi-account switcher (mirrors Bansify Mail `/api/mail/accounts*`)
+// ---------------------------------------------------------------------------
+
+export interface AccountsInfo {
+  activeId: string | null;
+  authuser: number | null;
+  accounts: AccountSummary[];
+  unsupported?: boolean;
+}
+
+export async function getAccounts(): Promise<AccountsInfo> {
+  const response = await apiFetch('/accounts');
+  const payload = await readJson(response);
+  throwIfFailed(response, payload, 'accounts_failed');
+  return payload as unknown as AccountsInfo;
+}
+
+export async function switchAccount(target: { id?: string; authuser?: number }): Promise<AccountsInfo> {
+  const response = await apiFetch('/accounts/switch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(target),
+  });
+  const payload = await readJson(response);
+  throwIfFailed(response, payload, 'account_switch_failed');
+  return payload as unknown as AccountsInfo;
+}
+
+export async function signOutAccount(id: string): Promise<AccountsInfo & { signedOutAll: boolean }> {
+  const response = await apiFetch('/accounts/signout', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id }),
+  });
+  const payload = await readJson(response);
+  throwIfFailed(response, payload, 'account_signout_failed');
+  return payload as unknown as AccountsInfo & { signedOutAll: boolean };
+}
+
+export async function signOutAllAccounts(): Promise<{ ok: true; signedOutAll: true }> {
+  const response = await apiFetch('/accounts/signout-all', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  const payload = await readJson(response);
+  throwIfFailed(response, payload, 'account_signout_all_failed');
+  return { ok: true, signedOutAll: true };
+}
+
+export function buildReauthUrl(accountsWebOrigin: string, authuser: number, username?: string): string {
+  const origin = accountsWebOrigin.replace(/\/+$/, '');
+  const index = Math.min(Math.max(authuser, 0), 5);
+  const qs = new URLSearchParams({
+    login: '1',
+    authuser: String(index),
+    next: `${window.location.origin}/u/${index}/`,
+  });
+  if (username) qs.set('username', username);
+  return `${origin}/signin?${qs.toString()}`;
 }
 
 // ---------------------------------------------------------------------------

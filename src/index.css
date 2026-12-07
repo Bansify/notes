@@ -49,6 +49,8 @@
   --color-light-on-surface-variant: #53515E;
   --color-light-outline: #7A7787;
   --color-light-outline-variant: #D0CCD9;
+  --color-light-inverse-surface: #312F38;
+  --color-light-inverse-on-surface: #F4F1FA;
 
   --color-dark-primary: #C2C0FF;
   --color-dark-on-primary: #1D1779;
@@ -81,59 +83,103 @@
   --color-dark-on-surface-variant: #C7C4D3;
   --color-dark-outline: #918E9E;
   --color-dark-outline-variant: #464452;
+  --color-dark-inverse-surface: #E6E3EE;
+  --color-dark-inverse-on-surface: #312F38;
 
-  --font-display: "Plus Jakarta Sans", sans-serif;
-  --font-headline: "Plus Jakarta Sans", sans-serif;
-  --font-title: "Plus Jakarta Sans", sans-serif;
-  --font-body: "Inter", sans-serif;
-  --font-label: "Inter", sans-serif;
-  --font-mono: "Source Code Pro", monospace;
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-headline: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-title: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-body: "Inter", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-label: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "Source Code Pro", ui-monospace, SFMono-Regular, monospace;
 }
 
-.material-symbols-outlined {
-  display: inline-block;
-  width: 1em;
-  height: 1em;
-  line-height: 1 !important;
-  box-sizing: content-box;
-  overflow: hidden;
-  white-space: nowrap;
-  direction: ltr;
-  vertical-align: middle;
-  user-select: none;
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    overscroll-behavior-y: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+
+  @media (max-width: 767px) {
+    input,
+    textarea,
+    select {
+      font-size: 16px;
+    }
+  }
 }
 
-.material-filled {
-  font-variation-settings: 'FILL' 1, 'wght' 500, 'GRAD' 0, 'opsz' 24;
-}
-
-.icon-sm {
-  font-size: 18px;
-}
-
-.icon-md {
-  font-size: 20px;
-}
-
-.icon-lg {
-  font-size: 24px;
-}
-
-/* Custom subtle scrollbars */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
 }
 
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 
+.dark ::-webkit-scrollbar-thumb {
+  background: #35333E;
+  border-radius: 9999px;
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: #464452;
+}
+
 ::-webkit-scrollbar-thumb {
-  background: rgba(145, 142, 158, 0.25);
+  background: #D0CCD9;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(145, 142, 158, 0.45);
+  background: #918E9E;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeInUp 160ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+[data-embed='true'] [data-browser-chrome] {
+  display: none !important;
 }

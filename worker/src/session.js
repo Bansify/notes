@@ -269,7 +269,7 @@ async function resolveCookie(request, cookie, config) {
   };
 }
 
-function parseAccounts(raw, config) {
+export function parseAccounts(raw, config) {
   if (!Array.isArray(raw)) return [];
   const out = [];
   for (let i = 0; i < raw.length && i <= 5; i += 1) {
