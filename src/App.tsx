@@ -211,10 +211,21 @@ export default function App() {
 
     const run = async () => {
       try {
-        const fromCallback = await completeSignIn();
-        if (fromCallback) {
-          // Drop ?code&state so a reload cannot replay a spent code.
-          window.history.replaceState({}, '', window.location.pathname);
+        // Token exchange is cross-origin and best-effort; if it fails (e.g.
+        // CORS on the accounts token endpoint) the cookie session below is
+        // authoritative, so a failure here must not block sign-in.
+        let fromCallback: AccountUser | null = null;
+        try {
+          fromCallback = await completeSignIn();
+          if (fromCallback) {
+            // Drop ?code&state so a reload cannot replay a spent code.
+            window.history.replaceState({}, '', window.location.pathname);
+          }
+        } catch (callbackErr) {
+          console.warn(
+            'signin_callback_failed',
+            callbackErr instanceof Error ? callbackErr.message : callbackErr,
+          );
         }
 
         // Identity-first (Mail rule): one Worker session call, no DB work.
@@ -225,6 +236,10 @@ export default function App() {
           session = await shared.promise;
           shared.release();
         } catch {
+          session = null;
+        }
+        // Defensive: never trust an unexpected payload shape.
+        if (session && (!session.user || typeof session.user.username !== 'string')) {
           session = null;
         }
         if (cancelled) return;
@@ -279,8 +294,8 @@ export default function App() {
       } catch (err) {
         if (cancelled) return;
         hydratedRef.current = true;
-        setSyncState('error');
-        setSyncError(err instanceof Error ? err.message : 'Sign-in failed');
+        setSyncState('signed-out');
+        setSyncError(null);
       }
     };
 
@@ -954,7 +969,7 @@ export default function App() {
                     <div
                       className={
                         isGridView
-                          ? 'grid grid-cols-2 items-stretch gap-2.5'
+                          ? 'grid grid-cols-1 min-[420px]:grid-cols-2 items-stretch gap-2.5'
                           : 'flex flex-col gap-2.5'
                       }
                     >
@@ -998,7 +1013,7 @@ export default function App() {
                     <div
                       className={
                         isGridView
-                          ? 'grid grid-cols-2 items-stretch gap-2.5'
+                          ? 'grid grid-cols-1 min-[420px]:grid-cols-2 items-stretch gap-2.5'
                           : 'flex flex-col gap-2.5'
                       }
                     >
@@ -1094,7 +1109,7 @@ export default function App() {
       {isOffline && (
         <div
           role="status"
-          className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-card-peach text-on-card-peach font-label text-xs font-semibold shadow-xl flex items-center gap-2 animate-fade-in"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-1.5rem)] max-w-md px-4 py-2 rounded-2xl bg-card-peach text-on-card-peach font-label text-xs font-semibold shadow-xl flex items-center justify-center gap-2 text-center flex-wrap animate-fade-in"
         >
           <span className="material-symbols-outlined text-[16px]">wifi_off</span>
           <span>Offline — notes save on this device and sync when you reconnect</span>
