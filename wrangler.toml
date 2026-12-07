@@ -38,14 +38,6 @@ previews = {}
 pattern = "api.notes.bansify.com"
 custom_domain = true
 
-# Same-origin API route on the app host (exactly like Mail's mail.bansify.com/api/*):
-# the Pages site serves the SPA, /api/* goes straight to this Worker. Without it
-# the SPA shell answers /api with HTML (200), which used to break the session.
-# The web client also detects a non-JSON /api answer at runtime and falls back
-# to api.notes.bansify.com, so both paths are safe.
-[[routes]]
-pattern = "notes.bansify.com/api/*"
-
 # D1 — primary notes storage (one row per note, see worker/src/db.js)
 [[d1_databases]]
 binding = "DB"
