@@ -78,23 +78,36 @@ export const SCHEMA_STATEMENTS = [
 
 const initializedDbs = new WeakMap();
 
-/** Runs the idempotent schema once per D1 instance (cold-start safe). */
+/**
+ * Runs the idempotent schema once per D1 instance (cold-start safe).
+ * Statements run one-by-one (not a single batch) so that, in the unlikely
+ * event of one failing remotely, the logs show exactly which one — and the
+ * rest still apply. Same statements as Mail and as worker/schema.sql.
+ */
 export async function ensureSchema(d1) {
-  const key = d1;
-  let pending = initializedDbs.get(key);
+  let pending = initializedDbs.get(d1);
   if (!pending) {
-    const created = d1
-      .batch(SCHEMA_STATEMENTS.map((sql) => d1.prepare(sql)))
-      .then(() => undefined)
-      .catch((err) => {
-        // Do not remember a failure: the next request retries (a transient D1
-        // error must not brick a warm isolate until it is recycled).
-        initializedDbs.delete(key);
-        console.error('d1_bootstrap_failed', err instanceof Error ? err.message : String(err));
-        throw new HttpError(503, 'db_unavailable', 'Notes database is not ready. Please try again.');
-      });
-    initializedDbs.set(key, created);
-    pending = created;
+    const created = (async () => {
+      for (const sql of SCHEMA_STATEMENTS) {
+        try {
+          await d1.prepare(sql).run();
+        } catch (err) {
+          console.error(
+            'd1_bootstrap_statement_failed',
+            sql.slice(0, 80),
+            err instanceof Error ? err.message : String(err),
+          );
+          throw new HttpError(503, 'db_unavailable', 'Notes database is not ready. Please try again.');
+        }
+      }
+    })();
+    const wrapped = created.catch((err) => {
+      // Do not remember a failure: the next request retries.
+      initializedDbs.delete(d1);
+      throw err;
+    });
+    initializedDbs.set(d1, wrapped);
+    pending = wrapped;
   }
   await pending;
 }
