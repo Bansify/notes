@@ -158,7 +158,8 @@ async function handleNotes(request, env, config, url, path) {
     assertSafeWrite(request, config);
     const body = await readJson(request, config.maxNoteBytes);
     const note = validateNote(body?.note ?? body);
-    await upsertNote(db, username, note);
+    const settings = await getSettings(db, username);
+    await upsertNote(db, username, note, { quotaBytes: settings.quotaBytes });
     return json({ ok: true, note: await getNote(db, username, note.id) }, 201);
   }
 
@@ -195,7 +196,8 @@ async function handleNotes(request, env, config, url, path) {
       const body = await readJson(request, config.maxNoteBytes);
       const patch = body?.note ?? body ?? {};
       const merged = validateNote({ ...existing, ...patch, id });
-      await upsertNote(db, username, merged);
+      const settings = await getSettings(db, username);
+      await upsertNote(db, username, merged, { quotaBytes: settings.quotaBytes });
       return json({ ok: true, note: await getNote(db, username, id) });
     }
 
@@ -252,7 +254,8 @@ async function handleSync(request, env, config, url, path) {
   if (path === '/api/sync/push' && request.method === 'POST') {
     assertSafeWrite(request, config);
     const body = await readJson(request, config.maxVaultBytes);
-    const result = await syncPush(db, session.username, body || {});
+    const settings = await getSettings(db, session.username);
+    const result = await syncPush(db, session.username, body || {}, { quotaBytes: settings.quotaBytes });
     return json({ ok: true, ...result });
   }
 
@@ -281,10 +284,22 @@ async function handleVault(request, env, config) {
 
   if (request.method === 'GET') {
     // Include trashed/archived too: the vault is the whole truth, not a view.
+    // Capped: this is a legacy compat shim and used to materialise the entire
+    // account (and its base64 attachments) in memory with no limit at all.
+    const VAULT_ROW_CAP = 1000;
     const all = await db.all(
-      'SELECT * FROM notes WHERE username = ? AND deleted = 0 ORDER BY updated_at DESC',
+      'SELECT * FROM notes WHERE username = ? AND deleted = 0 ORDER BY updated_at DESC LIMIT ?',
       username,
+      VAULT_ROW_CAP + 1,
     );
+    if (all.length > VAULT_ROW_CAP) {
+      throw new HttpError(
+        413,
+        'vault_too_large',
+        'This account is too large for the legacy vault endpoint. Use /api/notes or /api/sync/pull.',
+        { limit: VAULT_ROW_CAP },
+      );
+    }
     const updatedAt = all.length > 0 ? all[0].updated_at : null;
     return json({ ok: true, user: username, updatedAt, vault: { notes: all.map(rowToNote) } });
   }
@@ -304,10 +319,11 @@ async function handleVault(request, env, config) {
     if (!parsed || !Array.isArray(parsed.notes)) {
       throw new HttpError(400, 'invalid_vault', 'Expected { notes: [] }.');
     }
+    const settings = await getSettings(db, username);
     let written = 0;
     for (const rawNote of parsed.notes.slice(0, 1000)) {
       const note = validateNote(rawNote);
-      if (await upsertNote(db, username, note)) written += 1;
+      if (await upsertNote(db, username, note, { quotaBytes: settings.quotaBytes })) written += 1;
     }
     const cursorRow = await db.first('SELECT MAX(updated_at) AS cursor FROM notes WHERE username = ?', username);
     return json({ ok: true, user: username, updatedAt: cursorRow?.cursor ?? null, notes: written });
@@ -325,6 +341,28 @@ async function handleVault(request, env, config) {
   }
 
   throw new HttpError(405, 'method_not_allowed', 'Method not allowed.');
+}
+
+/**
+ * When retention is worth its round-trips: right after tombstones are created,
+ * or at most once per UTC day as a fallback for a user who never empties Trash.
+ * An in-memory stamp is per-isolate and approximate on purpose — retention is
+ * housekeeping, not a guarantee.
+ */
+const lastRetentionRun = new Map();
+const RETENTION_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+function shouldRunRetention(request, path) {
+  if (request.method === 'GET') return false;
+  const isEmptyTrash = path === '/api/notes/trash' && request.method === 'DELETE';
+  const isDelete = request.method === 'DELETE' && path.startsWith('/api/notes/');
+  if (isEmptyTrash || isDelete) return true;
+  const key = request.headers.get('x-gothwad-authuser') || 'default';
+  const last = lastRetentionRun.get(key) ?? 0;
+  const now = Date.now();
+  if (now - last < RETENTION_INTERVAL_MS) return false;
+  lastRetentionRun.set(key, now);
+  return true;
 }
 
 export default {
@@ -391,7 +429,13 @@ export default {
       }
 
       // Retention: purge tombstones past the window (best-effort, never blocks).
-      if (response.ok && request.method !== 'GET') {
+      //
+      // This used to run on EVERY non-GET request and re-resolve the session
+      // plus the settings first — two or three extra Accounts/D1 round-trips
+      // per write, for work that only matters once a day. It is now keyed to
+      // the request that actually creates tombstones (empty Trash) and to a
+      // once-per-day fallback, so the cost is paid when it can do something.
+      if (response.ok && shouldRunRetention(request, path)) {
         try {
           const session = await resolveSession(request, env, config).catch(() => null);
           if (session) {

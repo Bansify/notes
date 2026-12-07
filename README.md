@@ -4,6 +4,17 @@ An expressive, tactile pastel Bento notes workspace for capturing thoughts, inte
 
 Part of the Bansify ecosystem (Browser, Mail, Drive, Files, Store) — same calm canvas, Plus Jakarta Sans + Inter typography (as in Bansify Browser) and tactile transitions, so switching between apps feels seamless. Notes mirrors Bansify Mail and Bansify Browser end to end: **one Bansify Account unlocks Mail, Browser and Notes with the same sign-in**, and notes sync across every device.
 
+## Documentation
+
+The `docs/` folder is the durable technical record — architecture, the sync
+protocol and its cursor format, the data model, the full API, auth, security,
+operations and testing, plus a map of the wider Bansify ecosystem and the open
+questions across repositories.
+
+**Start at [`docs/README.md`](docs/README.md).** If you only read one thing, read
+[`docs/SYNC.md`](docs/SYNC.md) — the cursor and timestamp rules are the two
+places where a small change causes silent data loss.
+
 ## Status
 
 | Piece | State |
@@ -18,6 +29,8 @@ Part of the Bansify ecosystem (Browser, Mail, Drive, Files, Store) — same calm
 | Two-stage Trash + retention window | Done — 7/30/90 days, per user |
 | Legacy whole-vault compat (`/api/vault`) | Done — old clients keep working, mapped onto per-note storage |
 | Local-first vault | Done — `localStorage` stays the source of truth, syncs when signed in |
+| Tenant-isolated storage | Done — `notes` is keyed `(username, id)`; an id cannot cross accounts |
+| Quota enforcement | Done — checked on every growing write, reported in bytes (not characters) |
 | PWA (installable) | Done — manifest + service worker (`/api/*` never cached) |
 
 ## Stack
@@ -25,15 +38,16 @@ Part of the Bansify ecosystem (Browser, Mail, Drive, Files, Store) — same calm
 - React 19 + TypeScript, Vite 8, Tailwind CSS 4
 - Cloudflare Workers (REST API) + Cloudflare D1 (SQLite) — zero Supabase, zero vendor lock-in
 - Bansify Accounts for auth (never a Notes-owned password, never a shared secret in the repo)
-- `lucide-react` icons, Material Symbols, `motion` transitions
+- Material Symbols icons and CSS transitions (no icon or animation library is
+  bundled; the unused `lucide-react` / `motion` dependencies were removed)
 - `vite-plugin-pwa` service worker — app shell offline, API always network
 
 ## How sync works (Bansify Browser rules)
 
 Notes are **local-first**: the vault lives in `localStorage` (`bansify_notes_vault_v1`) and the app works fully offline. When a Bansify Account is signed in, the sync engine (`src/services/sync.ts`) does exactly what Bansify Browser does:
 
-1. **Push full local state** — `POST /api/sync/push` with `{ device, notes[], deletedIds[] }`. Last-write-wins per note on `updated_at`; a stale push never overwrites a newer server row.
-2. **Pull changes since cursor** — `GET /api/sync/pull?since=<cursor>`. The cursor is the max `updated_at` seen; tombstones (`deleted = 1`) arrive as `deletedIds` and remove the note locally.
+1. **Push full local state** — `POST /api/sync/push` with `{ device, notes[], deletedIds[] }`. Last-write-wins per note on `updated_at`; a stale push never overwrites a newer server row. Client timestamps are clamped to the server clock on write, so one device with a fast clock cannot freeze a note or capture the account cursor.
+2. **Pull changes since cursor** — `GET /api/sync/pull?since=<cursor>`. The cursor is a **`(updated_at, id)` pair** (`"<iso>|<id>"`), not a bare timestamp: many notes routinely share one `updated_at`, and a bare-time cursor made a page boundary skip the whole tie group. Tombstones (`deleted = 1`) arrive as `deletedIds` and remove the note locally. A legacy bare-timestamp cursor is still accepted.
 3. **Per-note last-write-wins merge** — `planMerge` keeps the newer `updated_at` per note, deletes locally tombstoned ids, never resurrects a deleted note.
 4. **Two-stage Trash** — first delete moves the note to Trash (syncs, restorable), second delete tombstones it (syncs everywhere). Tombstones are purged after the per-user retention window (7/30/90 days).
 5. **Demo seeds never upload** — untouched `INITIAL_NOTES` stay on the device; only edited seeds and real notes sync.
@@ -95,7 +109,7 @@ CREATE TABLE IF NOT EXISTS notes_settings (
 );
 
 CREATE TABLE IF NOT EXISTS notes (
-  id TEXT PRIMARY KEY,
+  id TEXT NOT NULL,               -- client-supplied, unique per user only
   username TEXT NOT NULL,
   title TEXT NOT NULL DEFAULT '',
   category TEXT NOT NULL DEFAULT 'Product',
@@ -114,7 +128,8 @@ CREATE TABLE IF NOT EXISTS notes (
   voice_memos_json TEXT NOT NULL DEFAULT '[]',
   deleted INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (username, id)      -- tenant key, NOT id alone
 );
 CREATE INDEX IF NOT EXISTS idx_notes_user_updated ON notes(username, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_notes_user_state ON notes(username, trashed, archived, pinned, updated_at DESC);

@@ -39,8 +39,13 @@ export const SCHEMA_STATEMENTS = [
     quota_bytes     INTEGER NOT NULL DEFAULT 52428800,
     updated_at      TEXT NOT NULL
   )`,
+  // TENANT KEY: the primary key is (username, id), NOT id alone.
+  // A note id is minted by the client (and therefore attacker-controlled), so
+  // keying on id alone let one account's insert collide with — and silently
+  // overwrite — another account's row via ON CONFLICT. Every row now belongs
+  // to exactly one tenant, and the same id can exist in two accounts.
   `CREATE TABLE IF NOT EXISTS notes (
-    id                  TEXT PRIMARY KEY,
+    id                  TEXT NOT NULL,
     username            TEXT NOT NULL,
     title               TEXT NOT NULL DEFAULT '',
     category            TEXT NOT NULL DEFAULT 'Product',
@@ -59,7 +64,8 @@ export const SCHEMA_STATEMENTS = [
     voice_memos_json    TEXT NOT NULL DEFAULT '[]',
     deleted             INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)),
     updated_at          TEXT NOT NULL,
-    created_at          TEXT NOT NULL
+    created_at          TEXT NOT NULL,
+    PRIMARY KEY (username, id)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_notes_user_updated
      ON notes (username, updated_at DESC)`,
@@ -75,6 +81,80 @@ export const SCHEMA_STATEMENTS = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_vaults_updated_at ON vaults (updated_at)`,
 ];
+
+// ---------------------------------------------------------------------------
+// Tenant-key migrations, run after the CREATE statements above.
+//
+// `CREATE TABLE IF NOT EXISTS` cannot change the primary key of a table that
+// already exists, so a database deployed before the (username, id) fix keeps
+// its single-column `id` key — and keeps the cross-account overwrite bug.
+// These steps rebuild that table exactly once. They are no-ops on fresh
+// databases and are safe to run repeatedly (see tableInfo below).
+// ---------------------------------------------------------------------------
+
+/** True when `notes.id` is already part of a composite primary key. */
+async function needsTenantKeyMigration(d1) {
+  try {
+    const { results } = await d1.prepare('PRAGMA table_info(notes)').all();
+    if (!Array.isArray(results) || results.length === 0) return false;
+    // A composite key shows up as two or more columns with pk > 0.
+    const keyColumns = results.filter((c) => Number(c.pk) > 0);
+    return keyColumns.length === 1 && keyColumns[0].name === 'id';
+  } catch {
+    // PRAGMA is not available on some remote configurations; assume current.
+    return false;
+  }
+}
+
+/**
+ * Rebuilds `notes` with PRIMARY KEY (username, id), carrying every row across
+ * and de-duplicating any ids that already collided between accounts.
+ *
+ * D1 runs each statement separately, so this is written as explicit steps
+ * rather than relying on a transaction. If it is interrupted the original
+ * table is still intact under `notes_legacy_key`, and the next request
+ * retries; `existingColumns` keeps the copy tolerant of older column sets.
+ */
+export async function migrateTenantKey(d1) {
+  const target = 'notes';
+  const backup = 'notes_legacy_key';
+  const fresh = 'notes_tenant_upgrade';
+
+  const { results } = await d1.prepare(`PRAGMA table_info(${target})`).all();
+  const existing = new Set((results ?? []).map((c) => c.name));
+  if (existing.size === 0) return; // table missing entirely: CREATE covered it
+  if (!existing.has('username') || !existing.has('id')) return;
+
+  // Build the corrected table under a temporary name, copy, then swap.
+  const createSql = SCHEMA_STATEMENTS[1].replace('IF NOT EXISTS notes', `IF NOT EXISTS ${fresh}`);
+  await d1.prepare(createSql).run();
+
+  // Copy by NAME, preserving the old table's column order. Both lists must be
+  // identical or SQLite aligns INSERT columns against SELECT columns by
+  // position — which silently shifted every value one to the left.
+  const columnList = [...existing].join(', ');
+
+  // Keep every row exactly once. Should a legacy collision still be present in
+  // the old table, GROUP BY (username, id) collapses it instead of aborting the
+  // whole migration — the surviving row is the newest by updated_at.
+  await d1
+    .prepare(
+      `INSERT INTO ${fresh} (${columnList})
+       SELECT ${columnList} FROM ${target} AS old
+       WHERE old.updated_at = (
+         SELECT MAX(updated_at) FROM ${target} AS newer
+         WHERE newer.id = old.id AND newer.username = old.username
+       )
+       GROUP BY old.username, old.id`,
+    )
+    .run();
+
+  await d1.prepare(`ALTER TABLE ${target} RENAME TO ${backup}`).run();
+  await d1.prepare(`ALTER TABLE ${fresh} RENAME TO ${target}`).run();
+  // Indexes were recreated by the CREATE above under the new table name; the
+  // old table's indexes followed the rename and are dropped with it.
+  await d1.prepare(`DROP TABLE IF EXISTS ${backup}`).run();
+}
 
 const initializedDbs = new WeakMap();
 
@@ -99,6 +179,13 @@ export async function ensureSchema(d1) {
           );
           throw new HttpError(503, 'db_unavailable', 'Notes database is not ready. Please try again.');
         }
+      }
+      // Bring a pre-existing single-column-key table onto the tenant key.
+      try {
+        if (await needsTenantKeyMigration(d1)) await migrateTenantKey(d1);
+      } catch (err) {
+        console.error('d1_tenant_key_migration_failed', err instanceof Error ? err.message : String(err));
+        throw new HttpError(503, 'db_unavailable', 'Notes database is not ready. Please try again.');
       }
     })();
     const wrapped = created.catch((err) => {

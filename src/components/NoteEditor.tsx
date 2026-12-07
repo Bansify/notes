@@ -245,9 +245,37 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     onShowToast('Downloaded Markdown file');
   };
 
+  /**
+   * Attachments are inlined as base64 data URLs and the whole vault is one
+   * localStorage key (~5 MB per origin). Base64 inflates bytes by ~33%, so a
+   * single 5 MB photo silently blew the budget: the write below failed, the
+   * error was swallowed, and the user kept editing a vault that would vanish
+   * on reload. Reject oversized files up front, with a real message.
+   */
+  const MAX_ATTACHMENT_BYTES = 1_000_000; // 1 MB ≈ 1.33 MB once base64-encoded
+  const MAX_ATTACHMENT_COUNT = 6;
+
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    if (note.attachments.length >= MAX_ATTACHMENT_COUNT) {
+      onShowToast(`A note can hold ${MAX_ATTACHMENT_COUNT} images`);
+      e.target.value = '';
+      return;
+    }
+    if (!file.type.startsWith('image/')) {
+      onShowToast('Only image files can be attached');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      const mb = (file.size / 1024 / 1024).toFixed(1);
+      onShowToast(`That image is ${mb} MB — the limit is 1 MB`);
+      e.target.value = '';
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = reader.result as string;
@@ -265,6 +293,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       );
       onShowToast(`Attached ${file.name}`);
     };
+    reader.onerror = () => onShowToast('Could not read that image');
     reader.readAsDataURL(file);
     e.target.value = '';
   };

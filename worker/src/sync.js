@@ -30,7 +30,7 @@ function cleanDevice(raw) {
   };
 }
 
-export async function syncPush(db, username, body) {
+export async function syncPush(db, username, body, { quotaBytes = null } = {}) {
   const device = cleanDevice(body?.device);
   const rawNotes = Array.isArray(body?.notes) ? body.notes : [];
   const rawDeleted = Array.isArray(body?.deletedIds) ? body.deletedIds : [];
@@ -45,10 +45,11 @@ export async function syncPush(db, username, body) {
   let pushed = 0;
   for (const raw of rawNotes) {
     const note = validateNote(raw);
-    if (await upsertNote(db, username, note)) pushed += 1;
+    if (await upsertNote(db, username, note, { quotaBytes })) pushed += 1;
   }
 
-  const nowIso = new Date().toISOString();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
   for (const id of rawDeleted) {
     if (typeof id !== 'string' || !id || id.length > 128) continue;
     const res = await db.run(
@@ -62,22 +63,70 @@ export async function syncPush(db, username, body) {
     pushed += res.meta?.changes ?? 0;
   }
 
+  // The newest row we hold, as a (time, id) cursor — never a bare MAX, and
+  // never a raw client timestamp, which is what used to let one future-dated
+  // note hide every later note from this account.
+  //
+  // A row dated in the future (written before timestamps were clamped) would
+  // still poison the cursor if we echoed it, so the time component is capped
+  // at the server clock. The id tie-break is dropped when capping, because the
+  // capped time no longer belongs to that row: the client must be able to page
+  // normally from "now" instead of resuming past notes it has never seen.
   const cursorRow = await db.first(
-    'SELECT MAX(updated_at) AS cursor FROM notes WHERE username = ?',
+    'SELECT updated_at, id FROM notes WHERE username = ? ORDER BY updated_at DESC, id DESC LIMIT 1',
     username,
   );
-  return { pushed, device, cursor: cursorRow?.cursor ?? nowIso };
+  const newest = cursorRow ? Date.parse(cursorRow.updated_at) : NaN;
+  const cursor =
+    Number.isFinite(newest) && newest > nowMs
+      ? formatCursor(nowIso, '')
+      : formatCursor(cursorRow?.updated_at ?? nowIso, cursorRow?.id ?? '');
+  return { pushed, device, cursor };
+}
+
+// ---------------------------------------------------------------------------
+// Cursor format
+//
+// The cursor used to be a bare `updated_at` string, which loses rows whenever
+// several notes share a timestamp — and they routinely do, because
+// batchNotes/emptyTrash/deleteNote all write one `nowIso` across many ids. A
+// strict `updated_at > cursor` then re-serves nothing and, on a page boundary,
+// skips the whole tie group: with 250 notes at one timestamp, 50 never synced.
+//
+// The cursor is now `"<updated_at>|<id>"` — a total order over (time, id), so
+// pagination can resume *inside* a group of equal timestamps. A bare timestamp
+// is still accepted from older clients, which keeps them forward-compatible.
+// ---------------------------------------------------------------------------
+
+const EPOCH_CURSOR = '1970-01-01T00:00:00.000Z|';
+
+function parseCursor(raw) {
+  const value = typeof raw === 'string' && raw ? raw : EPOCH_CURSOR;
+  const split = value.indexOf('|');
+  // Legacy cursor: no separator. Treat it as "everything after this time".
+  if (split === -1) return { updatedAt: value, id: '' };
+  return { updatedAt: value.slice(0, split), id: value.slice(split + 1) };
+}
+
+function formatCursor(updatedAt, id) {
+  return `${updatedAt}|${id ?? ''}`;
 }
 
 export async function syncPull(db, username, since, limit) {
   const safeLimit = Math.min(Math.max(Number(limit) || 200, 1), 500);
-  const cursor = typeof since === 'string' && since ? since : '1970-01-01T00:00:00.000Z';
+  const { updatedAt, id } = parseCursor(since);
 
+  // Strictly-after in (updated_at, id) order. The `id > ?` arm is what lets a
+  // page boundary fall in the middle of a timestamp tie group instead of
+  // silently ending the sync.
   const rows = await db.all(
-    `SELECT * FROM notes WHERE username = ? AND updated_at > ?
-     ORDER BY updated_at ASC LIMIT ?`,
+    `SELECT * FROM notes
+      WHERE username = ? AND (updated_at > ? OR (updated_at = ? AND id > ?))
+      ORDER BY updated_at ASC, id ASC LIMIT ?`,
     username,
-    cursor,
+    updatedAt,
+    updatedAt,
+    id,
     safeLimit + 1,
   );
   const hasMore = rows.length > safeLimit;
@@ -89,7 +138,8 @@ export async function syncPull(db, username, since, limit) {
     if (row.deleted === 1) deletedIds.push(row.id);
     else notes.push(rowToNote(row));
   }
-  const nextCursor = page.length > 0 ? page[page.length - 1].updated_at : cursor;
+  const last = page[page.length - 1];
+  const nextCursor = last ? formatCursor(last.updated_at, last.id) : formatCursor(updatedAt, id);
   return { notes, deletedIds, cursor: nextCursor, hasMore };
 }
 

@@ -53,6 +53,22 @@ type FilterTab =
   | 'Trash';
 
 const STORAGE_KEY = 'bansify_notes_vault_v1';
+
+/**
+ * Client-side id minting.
+ *
+ * `note-${Date.now()}` collided whenever two notes were created in the same
+ * millisecond (double-click, bulk import, two tabs) and, because ids are
+ * client-supplied, across accounts too. The server now keys notes by
+ * (username, id) so a collision can no longer leak between accounts, but a
+ * unique id is still what keeps two of *your own* notes distinct.
+ */
+function newNoteId(prefix = 'note'): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 const THEME_STORAGE_KEY = 'bansify_notes_theme_v1';
 const PUSH_DEBOUNCE_MS = 1200;
 
@@ -136,11 +152,23 @@ export default function App() {
   const syncPrefsRef = useRef<NotesSettings | null>(null);
   syncPrefsRef.current = syncPrefs;
 
+  // Persisting the vault is the one write the product cannot lose. It used to
+  // swallow every error, including QuotaExceededError: the save silently
+  // stopped, the UI kept working, and everything since the last successful
+  // write disappeared on reload. Now a failure is surfaced and the previous
+  // good copy is preserved instead of being overwritten with a partial one.
+  const [storageError, setStorageError] = useState<string | null>(null);
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
-    } catch {
-      // ignore quota errors
+      setStorageError((prev) => (prev ? null : prev));
+    } catch (err) {
+      const quota = err instanceof DOMException && (err.name === 'QuotaExceededError' || err.code === 22);
+      setStorageError(
+        quota
+          ? 'Device storage is full — remove an image attachment or export a backup. New changes are not being saved on this device.'
+          : 'Changes could not be saved on this device (storage is blocked). Export a backup to keep them.',
+      );
     }
   }, [notes]);
 
@@ -600,7 +628,7 @@ export default function App() {
         : 'Product';
 
     const newNote: Note = {
-      id: `note-${Date.now()}`,
+      id: newNoteId('note'),
       title: withChecklist ? 'New Launch Checklist' : 'Untitled Note',
       category: defaultCat,
       color: CATEGORY_DEFAULT_COLOR[defaultCat] || 'mint',
@@ -661,7 +689,7 @@ export default function App() {
   const handleDuplicateNote = (note: Note) => {
     const copy: Note = {
       ...note,
-      id: `note-${Date.now()}`,
+      id: newNoteId('note'),
       title: `${note.title} (Copy)`,
       updatedAt: 'Just now',
       updatedTimestamp: Date.now(),
@@ -674,7 +702,7 @@ export default function App() {
   const handleSaveVoiceMemo = (transcript: string, durationSec: number) => {
     if (!selectedNote) return;
     const newMemo = {
-      id: `vm-${Date.now()}`,
+      id: newNoteId('vm'),
       durationSec,
       transcript,
       timestamp: 'Just now',
@@ -1240,8 +1268,20 @@ export default function App() {
         onSaveVoiceMemo={handleSaveVoiceMemo}
       />
 
+      {/* Storage failure banner — takes priority over offline: being offline
+          loses nothing (localStorage still works), a failed local write does. */}
+      {storageError && (
+        <div
+          role="alert"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-1.5rem)] max-w-md px-4 py-2 rounded-2xl bg-card-rose text-on-card-rose font-label text-xs font-semibold shadow-xl flex items-center justify-center gap-2 text-center flex-wrap animate-fade-in"
+        >
+          <span className="material-symbols-outlined text-[16px]">error</span>
+          <span>{storageError}</span>
+        </div>
+      )}
+
       {/* Offline banner (Mail-style: never claim a number we cannot back up) */}
-      {isOffline && (
+      {!storageError && isOffline && (
         <div
           role="status"
           className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-1.5rem)] max-w-md px-4 py-2 rounded-2xl bg-card-peach text-on-card-peach font-label text-xs font-semibold shadow-xl flex items-center justify-center gap-2 text-center flex-wrap animate-fade-in"
