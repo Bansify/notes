@@ -188,7 +188,13 @@ export default function App() {
       return summary;
     } catch (err) {
       setSyncState(syncErrorState(err));
-      setSyncError(err instanceof Error ? err.message : 'Sync failed');
+      setSyncError(
+        err instanceof NotesApiError
+          ? `[${err.status} ${err.code}] ${err.message}`
+          : err instanceof Error
+            ? err.message
+            : 'Sync failed',
+      );
       // Deliberately NOT queueing the snapshot: sync pushes full state, so
       // failed syncs lose nothing. Only permanent deletes belong in the
       // tombstone queue (see handleDeleteNote).

@@ -56,8 +56,8 @@ export class NotesApiError extends Error {
   code: string;
   signinUrl?: string;
 
-  constructor(status: number, code: string, signinUrl?: string) {
-    super(code);
+  constructor(status: number, code: string, signinUrl?: string, humanMessage?: string) {
+    super(humanMessage || code);
     this.name = 'NotesApiError';
     this.status = status;
     this.code = code;
@@ -125,7 +125,9 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
 function throwIfFailed(response: Response, payload: Record<string, unknown>, fallback: string): void {
   if (!response.ok || payload.ok !== true) {
     const err = payload as ErrorPayload;
-    throw new NotesApiError(response.status, err.error || fallback, err.signinUrl);
+    // Keep the server's human-readable message (it is curated, safe to show)
+    // so the sync UI can say what actually happened instead of a bare code.
+    throw new NotesApiError(response.status, err.error || fallback, err.signinUrl, err.message);
   }
 }
 
