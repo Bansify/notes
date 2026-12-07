@@ -4,69 +4,86 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccountModal } from './components/AccountModal';
+import {
+  CheckCircle2,
+  Columns2,
+  LayoutGrid,
+  List,
+  Menu,
+  Plus,
+  Search,
+  StickyNote,
+  Trash2,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { AccountAvatarButton } from './components/AccountAvatarButton';
+import { AccountSheet } from './components/AccountSheet';
 import { NoteCard } from './components/NoteCard';
 import { NoteEditor } from './components/NoteEditor';
-import { ScallopedBadge } from './components/ScallopedBadge';
+import { ScallopedBadge, ScallopedWatermark } from './components/ScallopedBadge';
+import { SettingsView } from './components/SettingsView';
+import { Sidebar } from './components/Sidebar';
 import { VoiceRecorderModal } from './components/VoiceRecorderModal';
 import {
   CATEGORY_DEFAULT_COLOR,
   CATEGORY_ICONS,
   INITIAL_NOTES,
-  Note,
-  NoteCategory,
   isUnmodifiedSeedNote,
+  type FilterTab,
+  type Note,
+  type NoteCategory,
+  type SyncState,
 } from './types';
-import type { SyncState } from './components/AccountModal';
 import {
-  AccountUser,
   completeSignIn,
   fetchUserInfo,
   getAccessToken,
   hasStoredSession,
-  signOut as signOutOfAccount,
+  signOut as signOutOAuth,
   startSignIn,
+  type AccountUser,
 } from './services/oauth';
 import {
   NotesApiError,
+  buildReauthUrl,
   emptyTrash as emptyTrashRemote,
   getSessionMeta,
   getSettings,
+  signOutAccount as signOutAccountRemote,
+  signOutAllAccounts as signOutAllAccountsRemote,
+  switchAccount as switchAccountRemote,
   updateSettings as updateSettingsRemote,
+  type AccountSummary,
   type NotesSettings,
   type SessionInfo,
 } from './services/notesApi';
-import { requestIdentity } from './services/sessionClient';
-import { applyPlan, queuePending, syncNow, type SyncSummary } from './services/sync';
-import { loadAccountWidget } from './services/accountWidget';
-
-type FilterTab =
-  | 'All'
-  | 'Pinned'
-  | 'Product'
-  | 'Design'
-  | 'Personal'
-  | 'Dev'
-  | 'Reading'
-  | 'Travel'
-  | 'Archived'
-  | 'Trash';
+import { navigateToAccount, onUrlAccountChange } from './services/authuser';
+import { manageHrefFor } from './services/accountMenu';
+import { preloadAccountWidget } from './services/accountWidget';
+import { requestIdentity, resetSessionRequests } from './services/sessionClient';
+import { applyPlan, queuePending, setCursor, syncNow } from './services/sync';
 
 const STORAGE_KEY = 'bansify_notes_vault_v1';
 const THEME_STORAGE_KEY = 'bansify_notes_theme_v1';
+const SPLIT_STORAGE_KEY = 'bansify_notes_split_v1';
+const GRID_STORAGE_KEY = 'bansify_notes_grid_v1';
+const EPOCH_CURSOR = '1970-01-01T00:00:00.000Z';
 const PUSH_DEBOUNCE_MS = 1200;
 
-/** Desktop app rail (xl+), same idea as the Bansify Browser / Mail app dock. */
-const BANSIFY_APPS = [
-  { id: 'browser', label: 'Bansify Browser', href: 'https://browser.bansify.com', icon: 'language' },
-  { id: 'mail', label: 'Bansify Mail', href: 'https://mail.bansify.com', icon: 'mail' },
-  { id: 'drive', label: 'Bansify Drive', href: 'https://drive.bansify.com', icon: 'hard_drive_2' },
-  { id: 'notes', label: 'Bansify Notes', href: '/', icon: 'edit_note' },
-  { id: 'store', label: 'Bansify Store', href: 'https://store.bansify.com', icon: 'storefront' },
-  { id: 'accounts', label: 'Bansify Account', href: 'https://accounts.bansify.com', icon: 'account_circle' },
-];
+const FILTER_TITLES: Record<FilterTab, string> = {
+  All: 'All notes',
+  Pinned: 'Pinned',
+  Product: 'Product',
+  Design: 'Design',
+  Personal: 'Personal',
+  Dev: 'Dev',
+  Reading: 'Reading',
+  Travel: 'Travel',
+  Archived: 'Archive',
+  Trash: 'Trash',
+};
 
-/** Maps the Worker's session identity onto the avatar/account shape. */
 function toAccountUser(session: SessionInfo): AccountUser {
   return {
     sub: session.user.username,
@@ -77,27 +94,30 @@ function toAccountUser(session: SessionInfo): AccountUser {
   };
 }
 
-function accountInitials(name: string | undefined): string {
-  if (!name) return 'B';
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return 'B';
-  return (parts[0][0] + (parts[1]?.[0] ?? '')).toUpperCase();
+function readStoredNotes(key: string, fallback: Note[]): Note[] {
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return fallback;
+}
+
+function groupedRowRadius(index: number, total: number): string {
+  if (total <= 1) return 'rounded-[20px]';
+  if (index === 0) return 'rounded-t-[20px] rounded-b-[4px]';
+  if (index === total - 1) return 'rounded-t-[4px] rounded-b-[20px]';
+  return 'rounded-[4px]';
 }
 
 export default function App() {
   const [notes, setNotes] = useState<Note[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
-      }
-    } catch {
-      // fallback to INITIAL_NOTES
-    }
-    return INITIAL_NOTES;
+    const existing = readStoredNotes(STORAGE_KEY, INITIAL_NOTES);
+    return existing.length > 0 ? existing : INITIAL_NOTES;
   });
 
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
@@ -109,48 +129,75 @@ export default function App() {
     }
   });
 
-  const [selectedNoteId, setSelectedNoteId] = useState<string>(
-    INITIAL_NOTES[0].id
-  );
-  const [isMobileEditorOpen, setIsMobileEditorOpen] = useState<boolean>(false);
+  const [isGridView, setIsGridView] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(GRID_STORAGE_KEY);
+      return saved ? saved === 'grid' : true;
+    } catch {
+      return true;
+    }
+  });
+
+  const [isSplitView, setIsSplitView] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SPLIT_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
+  const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
   const [activeFilter, setActiveFilter] = useState<FilterTab>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const searchInputRef = React.useRef<HTMLInputElement>(null);
-  const [isGridView, setIsGridView] = useState<boolean>(true);
+  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
+  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState<boolean>(false);
-  const [isAccountModalOpen, setIsAccountModalOpen] = useState<boolean>(false);
+  const [accountSheetOpen, setAccountSheetOpen] = useState<boolean>(false);
+  const [accountAnchor, setAccountAnchor] = useState<HTMLElement | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
   const [account, setAccount] = useState<AccountUser | null>(null);
   const [sessionInfo, setSessionInfo] = useState<SessionInfo | null>(null);
+  const [sessionEpoch, setSessionEpoch] = useState<number>(0);
   const [syncState, setSyncState] = useState<SyncState>('signed-out');
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState<boolean>(
-    typeof navigator !== 'undefined' ? !navigator.onLine : false
+    typeof navigator !== 'undefined' ? !navigator.onLine : false,
   );
   const [syncPrefs, setSyncPrefs] = useState<NotesSettings | null>(null);
-  const [quota, setQuota] = useState<{ usedBytes: number; quotaBytes: number; remainingBytes: number } | null>(null);
+  const [quota, setQuota] = useState<{
+    usedBytes: number;
+    quotaBytes: number;
+    remainingBytes: number;
+  } | null>(null);
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const hydratedRef = useRef(false);
   const notesRef = useRef<Note[]>(notes);
   notesRef.current = notes;
   const syncPrefsRef = useRef<NotesSettings | null>(null);
   syncPrefsRef.current = syncPrefs;
 
+  const storageKey = account?.username ? `${STORAGE_KEY}:${account.username}` : STORAGE_KEY;
+
+  // Persist notes cleanly for current context.
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
+      localStorage.setItem(storageKey, JSON.stringify(notes));
+      if (!account) localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
     } catch {
       // ignore quota errors
     }
-  }, [notes]);
+  }, [notes, storageKey, account]);
 
+  // Apply light/dark theme + browser theme-color.
   useEffect(() => {
     const root = document.documentElement;
-    if (isDarkMode) {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
+    root.classList.toggle('dark', isDarkMode);
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (meta) meta.content = isDarkMode ? '#121118' : '#F7F5FA';
     try {
       localStorage.setItem(THEME_STORAGE_KEY, isDarkMode ? 'dark' : 'light');
     } catch {
@@ -158,25 +205,52 @@ export default function App() {
     }
   }, [isDarkMode]);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-  };
+  useEffect(() => {
+    try {
+      localStorage.setItem(GRID_STORAGE_KEY, isGridView ? 'grid' : 'list');
+    } catch {
+      // ignore
+    }
+  }, [isGridView]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SPLIT_STORAGE_KEY, isSplitView ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [isSplitView]);
+
+  // Support Bansify Browser embed mode (?embed=1).
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('embed') === '1') {
+      document.documentElement.dataset.embed = 'true';
+    }
+  }, []);
+
+  const showToast = useCallback((msg: string) => setToastMessage(msg), []);
 
   useEffect(() => {
     if (!toastMessage) return;
-    const timer = window.setTimeout(() => setToastMessage(null), 2800);
+    const timer = window.setTimeout(() => setToastMessage(null), 2600);
     return () => clearTimeout(timer);
   }, [toastMessage]);
 
+  const openAccountSheet = useCallback((anchor: HTMLElement | null) => {
+    setAccountAnchor(anchor);
+    setAccountSheetOpen(true);
+  }, []);
+
   // ---------------------------------------------------------------------------
-  // Bansify Account session + two-way sync (Mail identity-first, Browser sync)
+  // Bansify Account session + two-way sync
   // ---------------------------------------------------------------------------
   const syncErrorState = (err: unknown): SyncState => {
     if (!navigator.onLine) return 'offline';
     return err instanceof NotesApiError && err.status === 401 ? 'signed-out' : 'error';
   };
 
-  const runSync = useCallback(async (snapshot: Note[]): Promise<SyncSummary | void> => {
+  const runSync = useCallback(async (snapshot: Note[]) => {
     const prefs = syncPrefsRef.current;
     if (prefs && prefs.syncEnabled === false) return;
     setSyncState('syncing');
@@ -184,10 +258,6 @@ export default function App() {
       const { summary, plan } = await syncNow(snapshot);
       setNotes((prev) => {
         const merged = applyPlan(prev, plan);
-        // Once anything has actually moved between this device and the
-        // account, the demo seeds are no longer needed: the account is the
-        // source of truth now. Seeds never uploaded (see sync.ts), so this
-        // only touches local rows.
         if (summary.pushed > 0 || plan.toUpsert.length > 0 || plan.toDelete.length > 0) {
           return merged.filter((n) => !isUnmodifiedSeedNote(n));
         }
@@ -206,15 +276,13 @@ export default function App() {
             ? err.message
             : 'Sync failed',
       );
-      // Deliberately NOT queueing the snapshot: sync pushes full state, so
-      // failed syncs lose nothing. Only permanent deletes belong in the
-      // tombstone queue (see handleDeleteNote).
       throw err;
     }
   }, []);
 
   useEffect(() => {
     let cancelled = false;
+    hydratedRef.current = false;
 
     const restoreViaUserinfo = async (): Promise<AccountUser | null> => {
       const token = await getAccessToken();
@@ -228,25 +296,21 @@ export default function App() {
 
     const run = async () => {
       try {
-        // Token exchange is cross-origin and best-effort; if it fails (e.g.
-        // CORS on the accounts token endpoint) the cookie session below is
-        // authoritative, so a failure here must not block sign-in.
         let fromCallback: AccountUser | null = null;
-        try {
-          fromCallback = await completeSignIn();
-          if (fromCallback) {
-            // Drop ?code&state so a reload cannot replay a spent code.
-            window.history.replaceState({}, '', window.location.pathname);
+        if (sessionEpoch === 0) {
+          try {
+            fromCallback = await completeSignIn();
+            if (fromCallback) {
+              window.history.replaceState({}, '', window.location.pathname);
+            }
+          } catch (callbackErr) {
+            console.warn(
+              'signin_callback_failed',
+              callbackErr instanceof Error ? callbackErr.message : callbackErr,
+            );
           }
-        } catch (callbackErr) {
-          console.warn(
-            'signin_callback_failed',
-            callbackErr instanceof Error ? callbackErr.message : callbackErr,
-          );
         }
 
-        // Identity-first (Mail rule): one Worker session call, no DB work.
-        // Works for both the cookie session and the OAuth bearer token.
         let session: SessionInfo | null = null;
         try {
           const shared = requestIdentity();
@@ -255,35 +319,53 @@ export default function App() {
         } catch {
           session = null;
         }
-        // Defensive: never trust an unexpected payload shape.
         if (session && (!session.user || typeof session.user.username !== 'string')) {
           session = null;
         }
         if (cancelled) return;
 
         let user: AccountUser | null = null;
-        if (session) {
-          user = toAccountUser(session);
-        } else if (fromCallback) {
-          user = fromCallback;
-        } else if (hasStoredSession()) {
-          user = await restoreViaUserinfo();
-        }
+        if (session) user = toAccountUser(session);
+        else if (fromCallback) user = fromCallback;
+        else if (hasStoredSession()) user = await restoreViaUserinfo();
         if (cancelled) return;
 
         if (!user) {
+          setAccount(null);
+          setSessionInfo(null);
+          setSyncPrefs(null);
+          setQuota(null);
           hydratedRef.current = true;
           setSyncState('signed-out');
           return;
         }
 
+        // Load account-scoped notes if we switched accounts; on first boot keep
+        // any legacy local notes under STORAGE_KEY so nothing is lost.
+        let initialSnapshot = notesRef.current;
+        if (user.username) {
+          const scoped = readStoredNotes(`${STORAGE_KEY}:${user.username}`, []);
+          if (sessionEpoch > 0) {
+            initialSnapshot = scoped;
+            setNotes(scoped);
+            notesRef.current = scoped;
+          } else if (scoped.length > 0) {
+            initialSnapshot = scoped;
+            setNotes(scoped);
+            notesRef.current = scoped;
+          }
+        }
+
         setAccount(user);
         setSessionInfo(session);
+        if (session?.accountsWebOrigin) {
+          preloadAccountWidget(session.accountsWebOrigin);
+        }
         if (fromCallback) {
           showToast(`Signed in as ${user.name || user.username || 'Bansify Account'}`);
         }
 
-        // Deferred half: counts, quota and sync prefs (non-blocking, like Mail).
+        // Deferred metadata (non-blocking, like Mail).
         try {
           const meta = await getSessionMeta();
           if (cancelled) return;
@@ -296,19 +378,19 @@ export default function App() {
             setSyncPrefs(settings.settings);
             setQuota(settings.quota);
           } catch {
-            // Settings stay local defaults until the Worker answers.
+            // keep local defaults
           }
         }
 
         setSyncState('syncing');
         try {
-          await runSync(notesRef.current);
+          await runSync(initialSnapshot);
         } catch {
-          // runSync already recorded the error state.
+          // error already recorded
         } finally {
           hydratedRef.current = true;
         }
-      } catch (err) {
+      } catch {
         if (cancelled) return;
         hydratedRef.current = true;
         setSyncState('signed-out');
@@ -320,10 +402,19 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [runSync]);
+  }, [runSync, sessionEpoch, showToast]);
 
-  // Debounced auto-sync: local edits land in D1 a moment after typing stops.
-  // Respects the Browser-style prefs (sync on/off, auto-sync on/off).
+  // Follow browser Back/Forward between /u/0/ and /u/1/.
+  useEffect(() => {
+    return onUrlAccountChange(() => {
+      setCursor(EPOCH_CURSOR);
+      resetSessionRequests();
+      setSelectedNoteId(null);
+      setSessionEpoch((n) => n + 1);
+    });
+  }, []);
+
+  // Debounced auto-sync after edits.
   useEffect(() => {
     if (!account || !hydratedRef.current) return;
     const prefs = syncPrefsRef.current;
@@ -338,7 +429,6 @@ export default function App() {
     const timer = window.setTimeout(async () => {
       try {
         await runSync(notesRef.current);
-        if (cancelled) return;
       } catch {
         if (cancelled) return;
       }
@@ -350,7 +440,7 @@ export default function App() {
     };
   }, [notes, account, runSync]);
 
-  // Offline/online: show the offline state, flush the queue when back.
+  // Online/offline listeners.
   useEffect(() => {
     const onOffline = () => {
       setIsOffline(true);
@@ -370,12 +460,14 @@ export default function App() {
     };
   }, [account, runSync]);
 
+  // Account actions (exact Mail-style multi-account switching & sign-out).
   const handleSignIn = useCallback(() => {
     void startSignIn(window.location.pathname + window.location.hash);
   }, []);
 
-  const handleSignOut = useCallback(async () => {
-    await signOutOfAccount();
+  const clearSignedInState = useCallback(() => {
+    setCursor(EPOCH_CURSOR);
+    resetSessionRequests();
     setAccount(null);
     setSessionInfo(null);
     setSyncPrefs(null);
@@ -383,18 +475,98 @@ export default function App() {
     setSyncState('signed-out');
     setLastSyncedAt(null);
     setSyncError(null);
-    showToast('Signed out of Bansify');
+    setSelectedNoteId(null);
+    const localNotes = readStoredNotes(STORAGE_KEY, INITIAL_NOTES);
+    setNotes(localNotes.length > 0 ? localNotes : INITIAL_NOTES);
   }, []);
+
+  const handleSwitchAccount = useCallback(
+    async (target: AccountSummary) => {
+      if (sessionInfo?.activeId === target.id) return;
+      navigateToAccount(target.authuser);
+      setCursor(EPOCH_CURSOR);
+      resetSessionRequests();
+      setSelectedNoteId(null);
+
+      try {
+        if (sessionInfo?.source === 'cookie') {
+          await switchAccountRemote({ id: target.id });
+        }
+        setSessionEpoch((n) => n + 1);
+        showToast(`Switched to ${target.email}`);
+      } catch (err) {
+        if (err instanceof NotesApiError && err.status === 409) {
+          const url =
+            err.reauthUrl ||
+            (sessionInfo?.accountsWebOrigin
+              ? buildReauthUrl(sessionInfo.accountsWebOrigin, target.authuser, target.username)
+              : '');
+          if (url) {
+            window.location.assign(url);
+            return;
+          }
+        }
+        showToast(err instanceof Error ? err.message : 'Could not switch account');
+      }
+    },
+    [sessionInfo, showToast],
+  );
+
+  const handleSignOutSlot = useCallback(
+    async (slotId: string) => {
+      if (sessionInfo?.source === 'cookie') {
+        try {
+          const info = await signOutAccountRemote(slotId);
+          if (info.signedOutAll || info.accounts.length === 0) {
+            await signOutOAuth();
+            clearSignedInState();
+            showToast('Signed out of Bansify');
+            return;
+          }
+          if (slotId === sessionInfo.activeId) {
+            const next = info.accounts.find((a) => a.id === info.activeId) ?? info.accounts[0];
+            navigateToAccount(next.authuser);
+            setCursor(EPOCH_CURSOR);
+            resetSessionRequests();
+            setSelectedNoteId(null);
+          }
+          setSessionEpoch((n) => n + 1);
+          showToast('Signed out account');
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Could not sign out account');
+        }
+        return;
+      }
+
+      await signOutOAuth();
+      clearSignedInState();
+      showToast('Signed out of Bansify');
+    },
+    [sessionInfo, clearSignedInState, showToast],
+  );
+
+  const handleSignOutAll = useCallback(async () => {
+    if (sessionInfo?.source === 'cookie') {
+      try {
+        await signOutAllAccountsRemote();
+      } catch {
+        // still clear local bearer session below
+      }
+    }
+    await signOutOAuth();
+    clearSignedInState();
+    showToast('Signed out of Bansify');
+  }, [sessionInfo, clearSignedInState, showToast]);
 
   const handleSyncNow = useCallback(async () => {
     if (!account) return;
     try {
       await runSync(notesRef.current);
-      showToast('Vault synced to your Bansify Account');
+      showToast('Notes synced');
     } catch {
       showToast('Sync failed — will retry when online');
     }
-  }, [account, runSync]);
+  }, [account, runSync, showToast]);
 
   const handleUpdateSyncPrefs = useCallback(
     async (patch: Partial<NotesSettings>) => {
@@ -402,13 +574,259 @@ export default function App() {
       try {
         const updated = await updateSettingsRemote(patch);
         setSyncPrefs(updated);
-        showToast('Sync preferences saved');
+        showToast('Preferences saved');
       } catch (err) {
         setSyncError(err instanceof Error ? err.message : 'Could not save preferences');
       }
     },
-    []
+    [showToast],
   );
+
+  // ---------------------------------------------------------------------------
+  // Note queries & mutations
+  // ---------------------------------------------------------------------------
+  const activeNotes = useMemo(
+    () => notes.filter((n) => !n.trashed && !n.archived),
+    [notes],
+  );
+
+  const counts = useMemo(() => {
+    const byCategory: Record<NoteCategory, number> = {
+      Product: 0,
+      Design: 0,
+      Personal: 0,
+      Dev: 0,
+      Reading: 0,
+      Travel: 0,
+    };
+    let pinned = 0;
+    for (const note of activeNotes) {
+      if (note.pinned) pinned += 1;
+      if (note.category in byCategory) byCategory[note.category] += 1;
+    }
+    return {
+      all: activeNotes.length,
+      pinned,
+      archived: notes.filter((n) => n.archived && !n.trashed).length,
+      trash: notes.filter((n) => n.trashed).length,
+      byCategory,
+    };
+  }, [activeNotes, notes]);
+
+  const filteredNotes = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return notes
+      .filter((note) => {
+        if (activeFilter === 'Trash') return note.trashed;
+        if (activeFilter === 'Archived') return note.archived && !note.trashed;
+        if (note.trashed || note.archived) return false;
+        if (activeFilter === 'Pinned') return note.pinned;
+        if (activeFilter !== 'All') return note.category === activeFilter;
+        return true;
+      })
+      .filter((note) => {
+        if (!q) return true;
+        return (
+          note.title.toLowerCase().includes(q) ||
+          note.body.toLowerCase().includes(q) ||
+          note.category.toLowerCase().includes(q) ||
+          note.tags.some((t) => t.toLowerCase().includes(q)) ||
+          note.checklist.some((c) => c.text.toLowerCase().includes(q)) ||
+          note.callouts.some(
+            (c) => c.label.toLowerCase().includes(q) || c.code.toLowerCase().includes(q),
+          )
+        );
+      })
+      .sort((a, b) => b.updatedTimestamp - a.updatedTimestamp);
+  }, [notes, activeFilter, searchQuery]);
+
+  const pinnedNotes = useMemo(
+    () =>
+      activeFilter === 'Trash' || activeFilter === 'Archived'
+        ? []
+        : filteredNotes.filter((n) => n.pinned),
+    [filteredNotes, activeFilter],
+  );
+
+  const otherNotes = useMemo(
+    () =>
+      activeFilter === 'Pinned'
+        ? []
+        : activeFilter === 'Trash' || activeFilter === 'Archived'
+          ? filteredNotes
+          : filteredNotes.filter((n) => !n.pinned),
+    [filteredNotes, activeFilter],
+  );
+
+  const selectedNote = useMemo(
+    () => (selectedNoteId ? notes.find((n) => n.id === selectedNoteId) ?? null : null),
+    [notes, selectedNoteId],
+  );
+
+  const handleCreateNote = useCallback(() => {
+    const isLabel =
+      activeFilter !== 'All' &&
+      activeFilter !== 'Pinned' &&
+      activeFilter !== 'Archived' &&
+      activeFilter !== 'Trash';
+    const category: NoteCategory = isLabel ? (activeFilter as NoteCategory) : 'Personal';
+
+    const newNote: Note = {
+      id: `note-${Date.now()}`,
+      title: '',
+      category,
+      color: CATEGORY_DEFAULT_COLOR[category] || 'purple',
+      icon: CATEGORY_ICONS[category] || 'description',
+      pinned: activeFilter === 'Pinned',
+      archived: false,
+      trashed: false,
+      locked: false,
+      checklistTitle: 'Checklist',
+      checklist: [],
+      body: '',
+      callouts: [],
+      tags: [],
+      attachments: [],
+      voiceMemos: [],
+      updatedAt: 'Just now',
+      updatedTimestamp: Date.now(),
+    };
+
+    if (activeFilter === 'Archived' || activeFilter === 'Trash') {
+      setActiveFilter('All');
+    }
+    setIsSettingsOpen(false);
+    setNotes((prev) => [newNote, ...prev]);
+    setSelectedNoteId(newNote.id);
+  }, [activeFilter]);
+
+  const handleUpdateNote = useCallback((updated: Note) => {
+    setNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+  }, []);
+
+  const handleTogglePin = useCallback((e: React.MouseEvent, noteId: string) => {
+    e.stopPropagation();
+    setNotes((prev) =>
+      prev.map((n) =>
+        n.id === noteId
+          ? { ...n, pinned: !n.pinned, updatedAt: 'Just now', updatedTimestamp: Date.now() }
+          : n,
+      ),
+    );
+  }, []);
+
+  const handleToggleCheckItemOnCard = useCallback(
+    (e: React.MouseEvent, noteId: string, itemId: string) => {
+      e.stopPropagation();
+      setNotes((prev) =>
+        prev.map((n) =>
+          n.id === noteId
+            ? {
+                ...n,
+                checklist: n.checklist.map((item) =>
+                  item.id === itemId ? { ...item, checked: !item.checked } : item,
+                ),
+                updatedAt: 'Just now',
+                updatedTimestamp: Date.now(),
+              }
+            : n,
+        ),
+      );
+    },
+    [],
+  );
+
+  const handleDeleteNote = useCallback(
+    (noteId: string) => {
+      const target = notesRef.current.find((n) => n.id === noteId);
+      if (!target) return;
+
+      if (target.trashed) {
+        setNotes((prev) => prev.filter((n) => n.id !== noteId));
+        queuePending([noteId]);
+        setSelectedNoteId((cur) => (cur === noteId ? null : cur));
+        showToast('Deleted permanently');
+      } else {
+        setNotes((prev) =>
+          prev.map((n) =>
+            n.id === noteId
+              ? {
+                  ...n,
+                  trashed: true,
+                  pinned: false,
+                  updatedAt: 'Just now',
+                  updatedTimestamp: Date.now(),
+                }
+              : n,
+          ),
+        );
+        setSelectedNoteId((cur) => (cur === noteId ? null : cur));
+        showToast('Moved to Trash');
+      }
+    },
+    [showToast],
+  );
+
+  const handleRestoreNote = useCallback(
+    (noteId: string) => {
+      setNotes((prev) =>
+        prev.map((n) =>
+          n.id === noteId
+            ? { ...n, trashed: false, updatedAt: 'Just now', updatedTimestamp: Date.now() }
+            : n,
+        ),
+      );
+      showToast('Note restored');
+    },
+    [showToast],
+  );
+
+  const handleDuplicateNote = useCallback(
+    (note: Note) => {
+      const copy: Note = {
+        ...note,
+        id: `note-${Date.now()}`,
+        title: note.title ? `${note.title} (Copy)` : 'Untitled note (Copy)',
+        updatedAt: 'Just now',
+        updatedTimestamp: Date.now(),
+      };
+      setNotes((prev) => [copy, ...prev]);
+      setSelectedNoteId(copy.id);
+      showToast('Duplicated note');
+    },
+    [showToast],
+  );
+
+  const handleSaveVoiceMemo = useCallback(
+    (transcript: string, durationSec: number) => {
+      if (!selectedNote) return;
+      handleUpdateNote({
+        ...selectedNote,
+        voiceMemos: [
+          ...selectedNote.voiceMemos,
+          { id: `vm-${Date.now()}`, durationSec, transcript, timestamp: 'Just now' },
+        ],
+        body: selectedNote.body ? `${selectedNote.body}\n\n${transcript}` : transcript,
+        updatedAt: 'Just now',
+        updatedTimestamp: Date.now(),
+      });
+      showToast('Voice note added');
+    },
+    [selectedNote, handleUpdateNote, showToast],
+  );
+
+  const handleExportAllNotes = useCallback(() => {
+    const blob = new Blob([JSON.stringify(notesRef.current, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'bansify-notes-backup.json';
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Backup exported');
+  }, [showToast]);
 
   const handleImportNotes = useCallback(
     (file: File) => {
@@ -418,7 +836,7 @@ export default function App() {
           const parsed = JSON.parse(String(reader.result || '[]'));
           const incoming: Note[] = Array.isArray(parsed) ? parsed : parsed.notes;
           if (!Array.isArray(incoming) || incoming.length === 0) {
-            showToast('No notes found in that file');
+            showToast('No notes found in file');
             return;
           }
           setNotes((prev) => {
@@ -432,859 +850,625 @@ export default function App() {
                 added += 1;
               }
             }
-            showToast(`Imported ${added} note${added === 1 ? '' : 's'}`);
-            return [...byId.values()].sort((a, b) => (b.updatedTimestamp || 0) - (a.updatedTimestamp || 0));
+            showToast(`Imported ${added} ${added === 1 ? 'note' : 'notes'}`);
+            return [...byId.values()].sort(
+              (a, b) => (b.updatedTimestamp || 0) - (a.updatedTimestamp || 0),
+            );
           });
         } catch {
-          showToast('Import failed — not a valid Notes backup');
+          showToast('Invalid backup file');
         }
       };
       reader.readAsText(file);
     },
-    []
+    [showToast],
   );
 
   const handleEmptyTrash = useCallback(async () => {
-    try {
-      const deleted = await emptyTrashRemote();
-      setNotes((prev) => prev.filter((n) => !n.trashed));
-      showToast(deleted > 0 ? `Emptied Trash (${deleted} deleted)` : 'Trash is already empty');
-    } catch (err) {
-      setSyncError(err instanceof Error ? err.message : 'Could not empty Trash');
-    }
-  }, []);
+    const trashedIds = notesRef.current.filter((n) => n.trashed).map((n) => n.id);
+    if (trashedIds.length === 0) return;
 
-  const handleOpenAccount = useCallback(async () => {
-    // Prefer the shared Accounts-hosted menu (like Mail); fall back to the
-    // local sheet when the widget cannot load.
-    if (sessionInfo?.accountsWebOrigin) {
-      const widget = await loadAccountWidget(sessionInfo.accountsWebOrigin);
-      if (widget) {
-        widget.open({
-          user: {
-            username: sessionInfo.user.username,
-            email: sessionInfo.user.email,
-            name: sessionInfo.user.name,
-            avatarUrl: sessionInfo.user.avatarUrl,
-          },
-          accounts: sessionInfo.accounts,
-          authuser: sessionInfo.authuser,
-          accountUrl: sessionInfo.accountUrl,
-        });
-        return;
+    if (account) {
+      try {
+        await emptyTrashRemote();
+      } catch {
+        queuePending(trashedIds);
       }
     }
-    setIsAccountModalOpen(true);
-  }, [sessionInfo]);
+    setNotes((prev) => prev.filter((n) => !n.trashed));
+    setSelectedNoteId((cur) => (cur && trashedIds.includes(cur) ? null : cur));
+    showToast(`Emptied Trash (${trashedIds.length})`);
+  }, [account, showToast]);
 
-  const activeNotes = useMemo(
-    () => notes.filter((n) => !n.trashed && !n.archived),
-    [notes]
-  );
-
-  const filteredNotes = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-
-    return notes
-      .filter((note) => {
-        if (activeFilter === 'Trash') return note.trashed;
-        if (activeFilter === 'Archived') return note.archived && !note.trashed;
-        if (note.trashed || note.archived) return false;
-
-        if (activeFilter === 'Pinned') return note.pinned;
-        if (activeFilter !== 'All') return note.category === activeFilter;
-        return true;
-      })
-      .filter((note) => {
-        if (!q) return true;
-        const inTitle = note.title.toLowerCase().includes(q);
-        const inBody = note.body.toLowerCase().includes(q);
-        const inCategory = note.category.toLowerCase().includes(q);
-        const inTags = note.tags.some((t) => t.toLowerCase().includes(q));
-        const inChecklist = note.checklist.some((c) =>
-          c.text.toLowerCase().includes(q)
-        );
-        const inCallouts = note.callouts.some(
-          (c) =>
-            c.label.toLowerCase().includes(q) ||
-            c.code.toLowerCase().includes(q)
-        );
-        return (
-          inTitle ||
-          inBody ||
-          inCategory ||
-          inTags ||
-          inChecklist ||
-          inCallouts
-        );
-      })
-      .sort((a, b) => b.updatedTimestamp - a.updatedTimestamp);
-  }, [notes, activeFilter, searchQuery]);
-
-  const pinnedNotes = useMemo(
-    () => filteredNotes.filter((n) => n.pinned),
-    [filteredNotes]
-  );
-
-  const recentNotes = useMemo(
-    () =>
-      activeFilter === 'Pinned'
-        ? []
-        : filteredNotes.filter((n) => !n.pinned),
-    [filteredNotes, activeFilter]
-  );
-
-  const selectedNote = useMemo(
-    () =>
-      notes.find((n) => n.id === selectedNoteId) ||
-      filteredNotes[0] ||
-      notes[0],
-    [notes, selectedNoteId, filteredNotes]
-  );
-
-  const handleSelectNote = (noteId: string) => {
-    setSelectedNoteId(noteId);
-    setIsMobileEditorOpen(true);
-  };
-
-  const handleUpdateNote = (updatedNote: Note) => {
-    setNotes((prev) =>
-      prev.map((n) => (n.id === updatedNote.id ? updatedNote : n))
-    );
-  };
-
-  const handleTogglePin = (e: React.MouseEvent, noteId: string) => {
-    e.stopPropagation();
-    setNotes((prev) =>
-      prev.map((n) =>
-        n.id === noteId
-          ? {
-              ...n,
-              pinned: !n.pinned,
-              updatedAt: 'Just now',
-              updatedTimestamp: Date.now(),
-            }
-          : n
-      )
-    );
-  };
-
-  const handleToggleCheckItemOnCard = (
-    e: React.MouseEvent,
-    noteId: string,
-    itemId: string
-  ) => {
-    e.stopPropagation();
-    setNotes((prev) =>
-      prev.map((n) => {
-        if (n.id !== noteId) return n;
-        return {
-          ...n,
-          checklist: n.checklist.map((item) =>
-            item.id === itemId ? { ...item, checked: !item.checked } : item
-          ),
-          updatedAt: 'Just now',
-          updatedTimestamp: Date.now(),
-        };
-      })
-    );
-  };
-
-  const handleCreateNote = (withChecklist = false) => {
-    const defaultCat: NoteCategory =
-      activeFilter !== 'All' &&
-      activeFilter !== 'Pinned' &&
-      activeFilter !== 'Archived' &&
-      activeFilter !== 'Trash'
-        ? (activeFilter as NoteCategory)
-        : 'Product';
-
-    const newNote: Note = {
-      id: `note-${Date.now()}`,
-      title: withChecklist ? 'New Launch Checklist' : 'Untitled Note',
-      category: defaultCat,
-      color: CATEGORY_DEFAULT_COLOR[defaultCat] || 'mint',
-      icon: withChecklist ? 'checklist' : CATEGORY_ICONS[defaultCat],
-      pinned: activeFilter === 'Pinned',
-      archived: false,
-      trashed: false,
-      locked: false,
-      checklistTitle: 'Action milestones',
-      checklist: withChecklist
-        ? [
-            { id: `chk-${Date.now()}-1`, text: 'Draft initial specification', checked: false },
-            { id: `chk-${Date.now()}-2`, text: 'Review design tokens', checked: false },
-          ]
-        : [],
-      body: '',
-      callouts: [],
-      tags: [defaultCat.toLowerCase()],
-      attachments: [],
-      voiceMemos: [],
-      updatedAt: 'Just now',
-      updatedTimestamp: Date.now(),
-    };
-
-    setNotes((prev) => [newNote, ...prev]);
-    setSelectedNoteId(newNote.id);
-    setIsMobileEditorOpen(true);
-    showToast(withChecklist ? 'Created new checklist' : 'Created new note');
-  };
-
-  const handleDeleteNote = (noteId: string) => {
-    const target = notes.find((n) => n.id === noteId);
-    if (!target) return;
-
-    if (target.trashed) {
-      const remaining = notes.filter((n) => n.id !== noteId);
-      setNotes(remaining);
-      // The local row is gone for good — queue the tombstone so the server
-      // (and every other device) removes it on the next successful sync.
-      queuePending([noteId]);
-      if (remaining.length > 0) {
-        setSelectedNoteId(remaining[0].id);
-      }
-      showToast('Permanently deleted note');
-    } else {
-      setNotes((prev) =>
-        prev.map((n) =>
-          n.id === noteId ? { ...n, trashed: true, pinned: false } : n
-        )
-      );
-      const nextNote = notes.find((n) => n.id !== noteId && !n.trashed);
-      if (nextNote) setSelectedNoteId(nextNote.id);
-      setIsMobileEditorOpen(false);
-      showToast('Moved note to Trash');
-    }
-  };
-
-  const handleDuplicateNote = (note: Note) => {
-    const copy: Note = {
-      ...note,
-      id: `note-${Date.now()}`,
-      title: `${note.title} (Copy)`,
-      updatedAt: 'Just now',
-      updatedTimestamp: Date.now(),
-    };
-    setNotes((prev) => [copy, ...prev]);
-    setSelectedNoteId(copy.id);
-    showToast('Duplicated note');
-  };
-
-  const handleSaveVoiceMemo = (transcript: string, durationSec: number) => {
-    if (!selectedNote) return;
-    const newMemo = {
-      id: `vm-${Date.now()}`,
-      durationSec,
-      transcript,
-      timestamp: 'Just now',
-    };
-    const updated: Note = {
-      ...selectedNote,
-      voiceMemos: [...selectedNote.voiceMemos, newMemo],
-      body: selectedNote.body
-        ? `${selectedNote.body}\n\n${transcript}`
-        : transcript,
-      updatedAt: 'Just now',
-      updatedTimestamp: Date.now(),
-    };
-    handleUpdateNote(updated);
-    showToast('Voice note transcribed & attached');
-  };
-
-  const handleExportAllNotes = () => {
-    const blob = new Blob([JSON.stringify(notes, null, 2)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'bansify-notes-vault-backup.json';
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast('Exported Bansify Vault backup');
-  };
-
-  const handleResetSampleNotes = () => {
+  const handleResetSampleNotes = useCallback(() => {
     setNotes(INITIAL_NOTES);
-    setSelectedNoteId(INITIAL_NOTES[0].id);
+    setSelectedNoteId(null);
     setActiveFilter('All');
     setSearchQuery('');
-    showToast('Restored default Bansify Notes');
-  };
+    setIsSettingsOpen(false);
+    showToast('Restored sample notes');
+  }, [showToast]);
 
-  const completedTasksCount = useMemo(
-    () =>
-      activeNotes.reduce(
-        (acc, n) => acc + n.checklist.filter((c) => c.checked).length,
-        0
-      ),
-    [activeNotes]
+  // Keyboard shortcuts (Mail parity: Shift+A account menu, / search, n new, Esc back).
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        if (mobileNavOpen) {
+          setMobileNavOpen(false);
+          return;
+        }
+        if (accountSheetOpen || isVoiceModalOpen) return;
+        if (isSettingsOpen) {
+          setIsSettingsOpen(false);
+          return;
+        }
+        if (selectedNoteId && !isSplitView) {
+          setSelectedNoteId(null);
+        }
+        return;
+      }
+
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (event.shiftKey && (event.key === 'A' || event.key === 'a')) {
+        event.preventDefault();
+        const anchor =
+          (document.querySelector('button[aria-label^="Accounts ("]') as HTMLElement | null) ??
+          (document.querySelector('button[aria-label="Account details"]') as HTMLElement | null) ??
+          (document.querySelector(
+            'button[aria-label="Sign in or open account menu"]',
+          ) as HTMLElement | null);
+        openAccountSheet(anchor);
+        return;
+      }
+
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key === '/') {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (event.key === 'n' || event.key === 'N') {
+        event.preventDefault();
+        handleCreateNote();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [
+    mobileNavOpen,
+    accountSheetOpen,
+    isVoiceModalOpen,
+    isSettingsOpen,
+    selectedNoteId,
+    isSplitView,
+    openAccountSheet,
+    handleCreateNote,
+  ]);
+
+  const accountCount = sessionInfo?.accounts.length ?? (account ? 1 : 0);
+  const accountUrl = manageHrefFor(
+    sessionInfo?.accountsWebOrigin || 'https://accounts.bansify.com',
+    sessionInfo?.authuser ?? 0,
+    sessionInfo?.accountUrl,
+  );
+  const theme: 'light' | 'dark' = isDarkMode ? 'dark' : 'light';
+
+  const renderSidebar = (variant: 'desktop' | 'drawer') => (
+    <Sidebar
+      variant={variant}
+      open={sidebarOpen}
+      activeFilter={activeFilter}
+      isSettingsOpen={isSettingsOpen}
+      counts={counts}
+      account={account}
+      accountCount={accountCount}
+      syncState={syncState}
+      isDarkMode={isDarkMode}
+      onToggleRail={() => setSidebarOpen((v) => !v)}
+      onCloseDrawer={() => setMobileNavOpen(false)}
+      onSelectFilter={(filter) => {
+        setActiveFilter(filter);
+        setIsSettingsOpen(false);
+        if (!isSplitView) setSelectedNoteId(null);
+      }}
+      onCreateNote={handleCreateNote}
+      onOpenSettings={() => setIsSettingsOpen(true)}
+      onOpenAccountSheet={(anchor) => {
+        if (variant === 'drawer') {
+          setMobileNavOpen(false);
+          openAccountSheet(null);
+        } else {
+          openAccountSheet(anchor);
+        }
+      }}
+      onToggleTheme={() => setIsDarkMode((v) => !v)}
+      onRetrySync={() => void handleSyncNow()}
+    />
   );
 
-  const filterChips: { id: FilterTab; label: string; count?: number }[] = [
-    { id: 'All', label: 'All', count: activeNotes.length },
-    {
-      id: 'Pinned',
-      label: 'Pinned',
-      count: activeNotes.filter((n) => n.pinned).length,
-    },
-    { id: 'Product', label: 'Product' },
-    { id: 'Design', label: 'Design' },
-    { id: 'Personal', label: 'Personal' },
-    { id: 'Dev', label: 'Dev' },
-    { id: 'Reading', label: 'Reading' },
-    { id: 'Travel', label: 'Travel' },
-    {
-      id: 'Archived',
-      label: 'Archive',
-      count: notes.filter((n) => n.archived && !n.trashed).length,
-    },
-    {
-      id: 'Trash',
-      label: 'Trash',
-      count: notes.filter((n) => n.trashed).length,
-    },
-  ];
+  const notesFeed = (compactCols: boolean) => (
+    <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 pb-24 md:pb-8 pt-2">
+      <div className={compactCols ? 'flex flex-col gap-5' : 'mx-auto w-full max-w-5xl flex flex-col gap-6'}>
+        {/* Section Heading */}
+        <div className="flex items-center justify-between gap-2 px-1">
+          <div className="flex items-baseline gap-2.5 min-w-0">
+            <h1 className="text-[20px] font-bold tracking-tight text-light-on-surface dark:text-dark-on-surface truncate">
+              {searchQuery.trim() ? 'Search results' : FILTER_TITLES[activeFilter]}
+            </h1>
+            <span className="font-mono text-xs text-light-outline dark:text-dark-outline tabular-nums shrink-0">
+              {filteredNotes.length}
+            </span>
+          </div>
 
-  return (
-    <div className="h-[100dvh] w-full bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface font-body antialiased selection:bg-dark-primary selection:text-dark-on-primary transition-colors duration-200 overflow-hidden flex flex-col">
-      {/* Full-viewport app shell (Bansify Browser style): feed + editor + Bansify apps dock */}
-      <div className="mx-auto w-full max-w-[1760px] h-full flex items-stretch relative">
-        <div className="flex-1 min-w-0 h-full flex flex-col lg:grid lg:grid-cols-12 lg:gap-4 xl:gap-6 lg:p-4 lg:px-5 xl:px-6">
-        {/* LEFT COLUMN: All Notes Bento Feed (Full width on mobile when editor closed, 5 cols on desktop) */}
-        <div
-          className={`lg:col-span-5 xl:col-span-4 2xl:col-span-4 flex flex-col bg-light-surface dark:bg-dark-surface relative overflow-hidden h-full min-h-0 lg:rounded-[28px] lg:border lg:border-light-outline-variant/40 lg:dark:border-dark-outline-variant/40 ${
-            isMobileEditorOpen ? 'hidden lg:flex' : 'flex'
-          }`}
-        >
-          {/* Top-Right Subtle Scalloped Watermark */}
-          <ScallopedBadge
-            variant="watermark"
-            className="absolute -top-8 -right-10 w-56 h-56 text-light-on-surface dark:text-dark-on-surface opacity-5"
-          />
-
-          {/* Expressive Brand Header & Search */}
-          <header className="relative z-10 px-4 sm:px-5 pt-4 pb-2 flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="relative w-11 h-11 flex items-center justify-center shrink-0">
-                  <ScallopedBadge className="absolute inset-0 w-full h-full text-card-purple" />
-                  <span
-                    className="material-symbols-outlined icon-md text-on-card-purple relative z-10"
-                    aria-hidden="true"
-                  >
-                    edit_note
-                  </span>
-                </div>
-                <div className="flex flex-col">
-                  <h1 className="font-headline text-[22px] leading-[28px] tracking-[-0.15px] font-medium text-light-on-surface dark:text-dark-on-surface">
-                    Bansify <span className="text-on-card-purple dark:text-card-purple">Notes</span>
-                  </h1>
-                  <span className="font-body text-[13px] leading-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    Capture thoughts, checklists &amp; specs
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                {/* Theme Toggle */}
-                <button
-                  type="button"
-                  onClick={() => setIsDarkMode(!isDarkMode)}
-                  aria-label="Toggle dark or light surface"
-                  title={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-                  className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors cursor-pointer"
-                >
-                  <span className="material-symbols-outlined icon-md" aria-hidden="true">
-                    {isDarkMode ? 'light_mode' : 'dark_mode'}
-                  </span>
-                </button>
-
-                {/* Grid / List View Toggle */}
-                <button
-                  type="button"
-                  onClick={() => setIsGridView(!isGridView)}
-                  aria-label="Toggle grid view"
-                  title={isGridView ? 'Switch to List View' : 'Switch to Bento Grid View'}
-                  className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors cursor-pointer"
-                >
-                  <span className="material-symbols-outlined icon-md" aria-hidden="true">
-                    {isGridView ? 'grid_view' : 'view_agenda'}
-                  </span>
-                </button>
-
-                {/* Bansify Account scalloped avatar */}
-                <button
-                  type="button"
-                  onClick={() => void handleOpenAccount()}
-                  aria-label={account ? `${account.name || account.username} account` : 'Bansify Account'}
-                  title={
-                    account
-                      ? `${account.name || account.username} · ${syncState === 'synced' ? 'synced' : syncState}`
-                      : 'Sign in to sync your vault'
-                  }
-                  className="relative inline-flex items-center justify-center w-10 h-10 hover:opacity-90 transition-opacity cursor-pointer"
-                >
-                  <ScallopedBadge className="absolute inset-0 w-full h-full text-light-surface-container dark:text-dark-surface-container" />
-                  {account?.picture ? (
-                    <img
-                      src={account.picture}
-                      alt=""
-                      className="relative z-10 w-7 h-7 rounded-full object-cover"
-                      referrerPolicy="no-referrer"
-                    />
-                  ) : (
-                    <span className="relative z-10 w-7 h-7 rounded-full bg-dark-primary-container text-dark-on-primary-container flex items-center justify-center">
-                      <span className="font-label text-xs font-semibold">
-                        {accountInitials(account?.name || account?.username)}
-                      </span>
-                    </span>
-                  )}
-                  <span
-                    aria-hidden="true"
-                    className={`absolute z-20 -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-light-surface dark:border-dark-surface ${
-                      syncState === 'synced'
-                        ? 'bg-card-mint'
-                        : syncState === 'syncing'
-                          ? 'bg-card-blue'
-                          : syncState === 'error'
-                            ? 'bg-card-rose'
-                            : 'bg-light-outline-variant dark:bg-dark-outline-variant'
-                    }`}
-                  />
-                </button>
-              </div>
-            </div>
-
-            {/* Search Pill */}
-            <form
-              role="search"
-              onSubmit={(e) => e.preventDefault()}
-              className="w-full flex items-center gap-2 rounded-full bg-light-surface-container dark:bg-dark-surface-container px-2 py-1 focus-within:ring-2 focus-within:ring-light-primary dark:focus-within:ring-dark-primary transition-all"
-            >
-              <span className="w-9 h-9 rounded-full bg-card-purple text-on-card-purple flex items-center justify-center shrink-0">
-                <span className="material-symbols-outlined icon-md" aria-hidden="true">
-                  search
-                </span>
-              </span>
-              <input
-                ref={searchInputRef}
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                aria-label="Search notes, tags and checklists"
-                placeholder="Search notes, tags & checklists"
-                className="w-full bg-transparent border-0 p-0 font-body text-[14px] leading-[20px] text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant focus:outline-none focus:ring-0"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Clear search"
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface"
-                >
-                  <span className="material-symbols-outlined icon-sm">close</span>
-                </button>
-              )}
+          <div className="flex items-center gap-1.5">
+            {activeFilter === 'Trash' && counts.trash > 0 && (
               <button
                 type="button"
-                onClick={() => setIsVoiceModalOpen(true)}
-                aria-label="Voice note"
-                title="Dictate voice note"
-                className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface shrink-0 transition-colors cursor-pointer"
+                onClick={() => void handleEmptyTrash()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-light-error-container/60 dark:bg-dark-error-container/40 text-light-error dark:text-dark-error text-xs font-semibold hover:opacity-90 cursor-pointer"
               >
-                <span className="material-symbols-outlined icon-md" aria-hidden="true">
-                  mic
-                </span>
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Empty Trash</span>
               </button>
-            </form>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsGridView((v) => !v)}
+              aria-label={isGridView ? 'Switch to list view' : 'Switch to grid view'}
+              title={isGridView ? 'List view' : 'Grid view'}
+              className="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant cursor-pointer"
+            >
+              {isGridView ? <List className="w-4 h-4" /> : <LayoutGrid className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
 
-            {/* Filter Chips */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-              {filterChips.map((chip) => {
-                if (
-                  (chip.id === 'Archived' || chip.id === 'Trash') &&
-                  chip.count === 0 &&
-                  activeFilter !== chip.id
-                ) {
-                  return null;
-                }
-                const isActive = activeFilter === chip.id;
-                return (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    onClick={() => setActiveFilter(chip.id)}
-                    className={`px-3 py-1 rounded-full shrink-0 transition-colors duration-150 cursor-pointer whitespace-nowrap ${
-                      isActive
-                        ? 'bg-card-mint text-on-card-mint'
-                        : 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
-                    }`}
+        {/* Empty State */}
+        {filteredNotes.length === 0 ? (
+          <div className="my-12 mx-auto max-w-sm rounded-[24px] bg-light-surface-container dark:bg-dark-surface-container p-8 flex flex-col items-center text-center gap-3">
+            <span className="relative w-12 h-12 flex items-center justify-center">
+              <ScallopedBadge className="absolute inset-0 w-full h-full text-card-purple" />
+              <StickyNote className="relative z-10 w-5 h-5 text-on-card-purple" />
+            </span>
+            <p className="text-[15px] font-semibold">
+              {searchQuery.trim()
+                ? 'No matching notes'
+                : activeFilter === 'Trash'
+                  ? 'Trash is empty'
+                  : activeFilter === 'Archived'
+                    ? 'No archived notes'
+                    : 'No notes here yet'}
+            </p>
+            <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              {searchQuery.trim()
+                ? `Nothing matched "${searchQuery.trim()}".`
+                : activeFilter === 'Trash' || activeFilter === 'Archived'
+                  ? 'Notes you move here will appear in this folder.'
+                  : 'Create your first note to get started.'}
+            </p>
+            {activeFilter !== 'Trash' && activeFilter !== 'Archived' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  handleCreateNote();
+                }}
+                className="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-card-mint text-on-card-mint text-xs font-semibold cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>New note</span>
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            {/* Pinned Notes */}
+            {pinnedNotes.length > 0 && (
+              <section className="flex flex-col gap-2.5" aria-labelledby="pinned-heading">
+                <h2
+                  id="pinned-heading"
+                  className="px-1 text-[11px] font-bold uppercase tracking-[0.12em] text-amber-700 dark:text-card-peach"
+                >
+                  Pinned
+                </h2>
+                {isGridView ? (
+                  <div
+                    className={
+                      compactCols
+                        ? 'grid grid-cols-1 xl:grid-cols-2 gap-3'
+                        : 'grid grid-cols-1 min-[480px]:grid-cols-2 lg:grid-cols-3 gap-3'
+                    }
                   >
-                    <span className="font-label text-[12px] leading-[16px] font-semibold tabular-nums">
-                      {chip.label}
-                      {typeof chip.count === 'number' ? ` ${chip.count}` : ''}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </header>
+                    {pinnedNotes.map((note) => (
+                      <NoteCard
+                        key={note.id}
+                        note={note}
+                        variant="pastel-pinned"
+                        isSelected={selectedNoteId === note.id}
+                        onSelect={setSelectedNoteId}
+                        onTogglePin={handleTogglePin}
+                        onToggleCheckItem={handleToggleCheckItemOnCard}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-[2px]">
+                    {pinnedNotes.map((note, idx) => (
+                      <NoteCard
+                        key={note.id}
+                        note={note}
+                        variant="list"
+                        radiusClass={groupedRowRadius(idx, pinnedNotes.length)}
+                        isSelected={selectedNoteId === note.id}
+                        onSelect={setSelectedNoteId}
+                        onTogglePin={handleTogglePin}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
 
-          {/* Main Notes Feed Content */}
-          <main className="relative z-10 flex-1 px-4 sm:px-5 pt-1 pb-24 flex flex-col gap-6 overflow-y-auto">
-            {filteredNotes.length === 0 ? (
-              <div className="my-auto py-12 px-4 rounded-[24px] bg-light-surface-container dark:bg-dark-surface-container flex flex-col items-center justify-center text-center gap-3">
-                <div className="relative w-12 h-12 flex items-center justify-center">
-                  <ScallopedBadge className="absolute inset-0 w-full h-full text-card-purple" />
-                  <span className="material-symbols-outlined icon-md text-on-card-purple relative z-10">
-                    note_stack
-                  </span>
-                </div>
-                <div className="flex flex-col gap-1">
-                  <h2 className="font-headline text-base font-medium">
-                    No notes match this view
+            {/* Other Notes */}
+            {otherNotes.length > 0 && (
+              <section className="flex flex-col gap-2.5" aria-labelledby="other-notes-heading">
+                {pinnedNotes.length > 0 && (
+                  <h2
+                    id="other-notes-heading"
+                    className="px-1 text-[11px] font-bold uppercase tracking-[0.12em] text-light-on-surface-variant dark:text-dark-on-surface-variant"
+                  >
+                    Others
                   </h2>
-                  <p className="font-body text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant max-w-xs">
-                    {searchQuery
-                      ? `Nothing found for "${searchQuery}". Try another keyword or create a fresh note.`
-                      : 'Capture a new thought, checklist, or technical specification.'}
-                  </p>
-                </div>
+                )}
+                {isGridView ? (
+                  <div
+                    className={
+                      compactCols
+                        ? 'grid grid-cols-1 xl:grid-cols-2 gap-3'
+                        : 'grid grid-cols-1 min-[480px]:grid-cols-2 lg:grid-cols-3 gap-3'
+                    }
+                  >
+                    {otherNotes.map((note) => (
+                      <NoteCard
+                        key={note.id}
+                        note={note}
+                        variant="tonal-bento"
+                        isSelected={selectedNoteId === note.id}
+                        onSelect={setSelectedNoteId}
+                        onTogglePin={handleTogglePin}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-[2px]">
+                    {otherNotes.map((note, idx) => (
+                      <NoteCard
+                        key={note.id}
+                        note={note}
+                        variant="list"
+                        radiusClass={groupedRowRadius(idx, otherNotes.length)}
+                        isSelected={selectedNoteId === note.id}
+                        onSelect={setSelectedNoteId}
+                        onTogglePin={handleTogglePin}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex h-[100dvh] w-full flex-col bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface transition-colors duration-150">
+      <div className="flex flex-1 min-h-0">
+        {/* Desktop Collapsible Sidebar (md+) */}
+        <div className="hidden md:block shrink-0" data-browser-chrome>
+          {renderSidebar('desktop')}
+        </div>
+
+        {/* Mobile Slide-Over Sidebar Drawer (<md) */}
+        {mobileNavOpen && (
+          <div className="fixed inset-0 z-50 md:hidden">
+            <button
+              type="button"
+              aria-label="Close navigation"
+              onClick={() => setMobileNavOpen(false)}
+              className="absolute inset-0 bg-black/55 backdrop-blur-[1px] cursor-default"
+            />
+            <div className="absolute left-0 top-0 bottom-0">{renderSidebar('drawer')}</div>
+          </div>
+        )}
+
+        {/* Main Workspace Column */}
+        <div className="relative flex flex-1 min-w-0 flex-col bg-light-surface dark:bg-dark-surface overflow-hidden">
+          <ScallopedWatermark className="-top-8 -right-10 w-52 h-52 z-0" />
+
+          {/* Mobile Search Header (hidden inside editor & settings, exact MailShell pattern) */}
+          {!selectedNote && !isSettingsOpen && (
+            <div
+              data-browser-chrome
+              className="relative z-10 flex md:hidden items-center gap-2 px-4 pt-3 pb-1.5 shrink-0"
+            >
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(true)}
+                aria-label="Open sidebar"
+                className="relative inline-flex items-center justify-center w-10 h-10 shrink-0 text-light-on-surface dark:text-dark-on-surface hover:opacity-85 transition-opacity cursor-pointer"
+              >
+                <ScallopedBadge className="absolute inset-0 w-full h-full text-light-surface-container-high dark:text-dark-surface-container-high" />
+                <Menu className="relative z-10 w-5 h-5" strokeWidth={1.9} />
+              </button>
+
+              <div className="flex-1 min-w-0 flex items-center gap-2.5 h-11 px-4 rounded-full bg-light-surface-container dark:bg-dark-surface-container focus-within:ring-2 focus-within:ring-light-primary dark:focus-within:ring-dark-primary transition-shadow">
+                <Search
+                  className="w-4 h-4 text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0"
+                  strokeWidth={1.9}
+                />
+                <input
+                  type="search"
+                  aria-label="Search notes"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setSearchQuery('');
+                  }}
+                  placeholder="Search notes"
+                  className="flex-1 min-w-0 bg-transparent outline-none text-[14px] text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    className="p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-light-on-surface-variant dark:text-dark-on-surface-variant cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <AccountAvatarButton
+                account={account}
+                accountCount={accountCount}
+                syncState={syncState}
+                compact
+                onOpen={openAccountSheet}
+              />
+            </div>
+          )}
+
+          {/* Desktop Header Bar (hidden inside Settings) */}
+          {!isSettingsOpen && (
+            <div
+              data-browser-chrome
+              className="relative z-10 hidden md:flex items-center justify-between gap-3 px-6 pt-3 pb-2 shrink-0"
+            >
+              <div className="flex-1 min-w-0 max-w-xl flex items-center gap-2.5 h-11 px-4 rounded-full bg-light-surface-container dark:bg-dark-surface-container focus-within:ring-2 focus-within:ring-light-primary dark:focus-within:ring-dark-primary transition-shadow">
+                <Search
+                  className="w-4 h-4 text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0"
+                  strokeWidth={1.9}
+                />
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  aria-label="Search notes"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setSearchQuery('');
+                  }}
+                  placeholder="Search notes"
+                  className="flex-1 min-w-0 bg-transparent outline-none text-[14px] text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    className="p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-light-on-surface-variant dark:text-dark-on-surface-variant cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    handleCreateNote(false);
-                  }}
-                  className="mt-1 px-4 py-2 rounded-full bg-card-mint text-on-card-mint font-label text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  onClick={() => setIsGridView((v) => !v)}
+                  aria-label={isGridView ? 'Switch to list view' : 'Switch to grid view'}
+                  title={isGridView ? 'List view' : 'Grid view'}
+                  className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors cursor-pointer"
                 >
-                  <span className="material-symbols-outlined icon-sm">add</span>
-                  <span>Create note</span>
+                  {isGridView ? <List className="w-4 h-4" /> : <LayoutGrid className="w-4 h-4" />}
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsSplitView((v) => !v)}
+                  aria-label={isSplitView ? 'Close split view' : 'Open split view'}
+                  title={isSplitView ? 'Single-pane view' : 'Split editor pane'}
+                  className={`hidden lg:inline-flex items-center justify-center w-10 h-10 rounded-full transition-colors cursor-pointer ${
+                    isSplitView
+                      ? 'bg-light-primary-container dark:bg-dark-primary-container text-white'
+                      : 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+                  }`}
+                >
+                  <Columns2 className="w-4 h-4" />
+                </button>
+
+                <AccountAvatarButton
+                  account={account}
+                  accountCount={accountCount}
+                  syncState={syncState}
+                  compact
+                  onOpen={openAccountSheet}
+                />
               </div>
+            </div>
+          )}
+
+          {/* Main Content Area */}
+          <main className="relative z-10 flex flex-1 min-h-0 flex-col overflow-hidden">
+            {isSettingsOpen ? (
+              <SettingsView
+                onBack={() => setIsSettingsOpen(false)}
+                account={account}
+                accountCount={accountCount}
+                accountUrl={accountUrl}
+                syncState={syncState}
+                lastSyncedAt={lastSyncedAt}
+                syncError={syncError}
+                syncPrefs={syncPrefs}
+                quota={quota}
+                trashCount={counts.trash}
+                isDarkMode={isDarkMode}
+                isGridView={isGridView}
+                isSplitView={isSplitView}
+                onToggleTheme={() => setIsDarkMode((v) => !v)}
+                onToggleGridView={() => setIsGridView((v) => !v)}
+                onToggleSplitView={() => setIsSplitView((v) => !v)}
+                onSignIn={handleSignIn}
+                onSignOut={() =>
+                  void (sessionInfo?.activeId
+                    ? handleSignOutSlot(sessionInfo.activeId)
+                    : handleSignOutAll())
+                }
+                onOpenAccountSheet={openAccountSheet}
+                onSyncNow={() => void handleSyncNow()}
+                onUpdateSyncPrefs={(patch) => void handleUpdateSyncPrefs(patch)}
+                onExportAllNotes={handleExportAllNotes}
+                onImportNotes={handleImportNotes}
+                onEmptyTrash={() => void handleEmptyTrash()}
+                onResetSampleNotes={handleResetSampleNotes}
+              />
+            ) : isSplitView ? (
+              <div className="flex h-full w-full min-h-0 flex-1 overflow-hidden">
+                <div
+                  className={`h-full min-h-0 w-full lg:w-[42%] xl:w-[44%] flex flex-col overflow-hidden lg:border-r lg:border-light-outline-variant/50 lg:dark:border-dark-outline-variant/40 ${
+                    selectedNote ? 'hidden lg:flex' : 'flex'
+                  }`}
+                >
+                  {notesFeed(true)}
+                </div>
+                <div
+                  className={`h-full min-h-0 flex-1 flex-col overflow-hidden ${
+                    selectedNote ? 'flex' : 'hidden lg:flex'
+                  }`}
+                >
+                  {selectedNote ? (
+                    <NoteEditor
+                      note={selectedNote}
+                      showBackButton
+                      onBack={() => setSelectedNoteId(null)}
+                      onUpdateNote={handleUpdateNote}
+                      onDeleteNote={handleDeleteNote}
+                      onRestoreNote={handleRestoreNote}
+                      onDuplicateNote={handleDuplicateNote}
+                      onOpenVoiceModal={() => setIsVoiceModalOpen(true)}
+                      onShowToast={showToast}
+                    />
+                  ) : (
+                    <div className="flex h-full select-none flex-col items-center justify-center gap-2 p-6 text-center text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      <span className="relative w-12 h-12 flex items-center justify-center mb-1">
+                        <ScallopedBadge className="absolute inset-0 w-full h-full text-card-purple" />
+                        <StickyNote className="relative z-10 w-5 h-5 text-on-card-purple" />
+                      </span>
+                      <p className="text-sm font-semibold text-light-on-surface dark:text-dark-on-surface">
+                        Select a note to edit
+                      </p>
+                      <p className="text-xs">Or press N to start a new one.</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : selectedNote ? (
+              <NoteEditor
+                note={selectedNote}
+                showBackButton
+                onBack={() => setSelectedNoteId(null)}
+                onUpdateNote={handleUpdateNote}
+                onDeleteNote={handleDeleteNote}
+                onRestoreNote={handleRestoreNote}
+                onDuplicateNote={handleDuplicateNote}
+                onOpenVoiceModal={() => setIsVoiceModalOpen(true)}
+                onShowToast={showToast}
+              />
             ) : (
-              <>
-                {/* Pinned Expressive Pastel Cards */}
-                {pinnedNotes.length > 0 && (
-                  <section
-                    className="flex flex-col gap-2"
-                    aria-labelledby="pinned-heading"
-                  >
-                    <div className="flex items-center justify-between px-1">
-                      <h2
-                        id="pinned-heading"
-                        className="font-headline text-[14px] leading-[20px] font-semibold text-on-card-peach dark:text-card-peach"
-                      >
-                        Pinned
-                      </h2>
-                      <span className="font-mono text-[12px] leading-[16px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-                        {pinnedNotes.length}{' '}
-                        {pinnedNotes.length === 1 ? 'note' : 'notes'}
-                      </span>
-                    </div>
-
-                    <div
-                      className={
-                        isGridView
-                          ? 'grid grid-cols-1 min-[420px]:grid-cols-2 items-stretch gap-2.5'
-                          : 'flex flex-col gap-2.5'
-                      }
-                    >
-                      {pinnedNotes.map((note) => (
-                        <NoteCard
-                          key={note.id}
-                          note={note}
-                          variant="pastel-pinned"
-                          isSelected={selectedNote?.id === note.id}
-                          onSelect={handleSelectNote}
-                          onTogglePin={handleTogglePin}
-                          onToggleCheckItem={handleToggleCheckItemOnCard}
-                        />
-                      ))}
-                    </div>
-                  </section>
-                )}
-
-                {/* All Notes Tonal Bento Grid */}
-                {recentNotes.length > 0 && (
-                  <section
-                    className="flex flex-col gap-2"
-                    aria-labelledby="all-notes-heading"
-                  >
-                    <div className="flex items-center justify-between px-1">
-                      <h2
-                        id="all-notes-heading"
-                        className="font-headline text-[14px] leading-[20px] font-semibold text-light-on-surface-variant dark:text-dark-on-surface-variant"
-                      >
-                        {activeFilter === 'Trash'
-                          ? 'Trashed notes'
-                          : activeFilter === 'Archived'
-                          ? 'Archived notes'
-                          : 'Recent notes'}
-                      </h2>
-                      <span className="font-mono text-[12px] leading-[16px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-                        {recentNotes.length} more
-                      </span>
-                    </div>
-
-                    <div
-                      className={
-                        isGridView
-                          ? 'grid grid-cols-1 min-[420px]:grid-cols-2 items-stretch gap-2.5'
-                          : 'flex flex-col gap-2.5'
-                      }
-                    >
-                      {recentNotes.map((note) => (
-                        <NoteCard
-                          key={note.id}
-                          note={note}
-                          variant="tonal-bento"
-                          isSelected={selectedNote?.id === note.id}
-                          onSelect={handleSelectNote}
-                          onTogglePin={handleTogglePin}
-                        />
-                      ))}
-                    </div>
-                  </section>
-                )}
-              </>
+              notesFeed(false)
             )}
           </main>
 
-          {/* Floating Quick Create Dock */}
-          <div className="hidden lg:flex absolute bottom-4 right-4 z-20 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleCreateNote(true)}
-              aria-label="New checklist"
-              title="New checklist note"
-              className="inline-flex items-center justify-center w-11 h-11 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-highest dark:hover:bg-dark-surface-container-highest shadow-lg transition-colors cursor-pointer"
-            >
-              <span className="material-symbols-outlined icon-md" aria-hidden="true">
-                check_box
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleCreateNote(false)}
-              className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-card-mint text-on-card-mint hover:opacity-95 shadow-lg transition-opacity cursor-pointer"
-            >
-              <span className="material-symbols-outlined icon-md" aria-hidden="true">
-                add
-              </span>
-              <span className="font-label text-[14px] leading-[20px] font-semibold">
-                New note
-              </span>
-            </button>
-          </div>
-        </div>
-
-        {/* RIGHT COLUMN: Contextual Note Editor Canvas (Full screen on mobile when open, 7 cols on desktop) */}
-        <div
-          className={`lg:col-span-7 xl:col-span-8 flex-col h-full min-h-0 ${
-            isMobileEditorOpen ? 'flex' : 'hidden lg:flex'
-          }`}
-        >
-          {selectedNote ? (
-            <NoteEditor
-              note={selectedNote}
-              onBack={() => setIsMobileEditorOpen(false)}
-              onUpdateNote={handleUpdateNote}
-              onDeleteNote={handleDeleteNote}
-              onDuplicateNote={handleDuplicateNote}
-              onOpenVoiceModal={() => setIsVoiceModalOpen(true)}
-              onShowToast={showToast}
-            />
-          ) : (
-            <div className="h-full min-h-0 rounded-[28px] bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/40 dark:border-dark-outline-variant/40 flex flex-col items-center justify-center p-8 text-center gap-3">
-              <div className="relative w-14 h-14 flex items-center justify-center">
-                <ScallopedBadge className="absolute inset-0 w-full h-full text-card-peach" />
-                <span className="material-symbols-outlined icon-lg text-on-card-peach relative z-10">
-                  edit_note
-                </span>
-              </div>
-              <h2 className="font-headline text-xl font-medium">
-                Select or create a Bansify Note
-              </h2>
-              <p className="font-body text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant max-w-sm">
-                Choose any pastel pinned card or tonal Bento note on the left, or start a fresh checklist.
-              </p>
+          {/* Mobile Floating New Note Pill (no bottom navigation bar — matches Bansify Mail) */}
+          {!selectedNote && !isSettingsOpen && activeFilter !== 'Trash' && (
+            <div className="md:hidden fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-4 z-20">
+              <button
+                type="button"
+                onClick={handleCreateNote}
+                className="inline-flex items-center gap-2 px-5 py-3.5 rounded-full bg-card-mint text-on-card-mint font-semibold shadow-lg hover:opacity-95 active:scale-[0.98] transition-all cursor-pointer"
+              >
+                <Plus className="w-4 h-4" strokeWidth={2.4} />
+                <span className="text-[14px]">New note</span>
+              </button>
             </div>
           )}
         </div>
-        </div>
-
-        {/* Bansify apps dock — desktop rail, same idea as Bansify Browser / Mail */}
-        <aside
-          className="hidden xl:flex w-16 shrink-0 flex-col items-center border-l border-light-outline-variant/40 dark:border-dark-outline-variant/40 bg-light-surface-container-low dark:bg-dark-surface-container-low"
-          aria-label="Bansify apps"
-        >
-          <div className="h-14 w-full shrink-0 flex items-center justify-center border-b border-light-outline-variant/40 dark:border-dark-outline-variant/40">
-            <button
-              type="button"
-              onClick={() => void handleOpenAccount()}
-              aria-label="Bansify Account"
-              title="Bansify Account"
-              className="relative inline-flex items-center justify-center w-10 h-10 hover:opacity-90 transition-opacity cursor-pointer"
-            >
-              <ScallopedBadge className="absolute inset-0 w-full h-full text-light-surface-container dark:text-dark-surface-container" />
-              {account?.picture ? (
-                <img src={account.picture} alt="" className="relative z-10 w-7 h-7 rounded-full object-cover" referrerPolicy="no-referrer" />
-              ) : (
-                <span className="relative z-10 w-7 h-7 rounded-full bg-dark-primary-container text-dark-on-primary-container flex items-center justify-center">
-                  <span className="font-label text-[10px] font-semibold">{accountInitials(account?.name || account?.username)}</span>
-                </span>
-              )}
-            </button>
-          </div>
-          <nav className="flex flex-1 flex-col items-center gap-1.5 py-3" aria-label="Bansify apps">
-            {BANSIFY_APPS.map((app) => (
-              <React.Fragment key={app.id}>
-                <a
-                  href={app.href}
-                  target={app.id === 'notes' ? undefined : '_blank'}
-                  rel={app.id === 'notes' ? undefined : 'noopener noreferrer'}
-                  aria-label={app.label}
-                  title={app.label}
-                  aria-current={app.id === 'notes' ? 'page' : undefined}
-                  className={`relative flex items-center justify-center w-11 h-11 rounded-2xl transition-colors cursor-pointer ${
-                    app.id === 'notes'
-                      ? 'bg-[#4B46C8] text-white shadow-lg'
-                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
-                  }`}
-                >
-                  <span
-                    className="material-symbols-outlined text-[22px]"
-                    style={app.id === 'notes' ? { fontVariationSettings: '"FILL" 1, "wght" 500, "GRAD" 0, "opsz" 24' } : undefined}
-                    aria-hidden="true"
-                  >
-                    {app.icon}
-                  </span>
-                </a>
-                <div className="w-5 h-px bg-light-outline-variant/50 dark:bg-dark-outline-variant/50" aria-hidden="true" />
-              </React.Fragment>
-            ))}
-          </nav>
-        </aside>
       </div>
 
-      {/* Mobile quick dock (<lg) — Bansify Browser style bottom bar */}
-      {!isMobileEditorOpen && (
-        <nav
-          aria-label="Quick actions"
-          className="lg:hidden fixed inset-x-0 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 flex justify-center px-4 pointer-events-none"
+      {/* Offline Banner */}
+      {isOffline && (
+        <div
+          role="status"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-2rem)] max-w-sm px-4 py-2 rounded-full bg-card-peach text-on-card-peach text-xs font-semibold shadow-lg flex items-center justify-center gap-2 text-center animate-fade-in"
         >
-          <div className="pointer-events-auto flex items-center justify-between gap-1 w-full max-w-md h-16 px-2 rounded-[28px] border border-light-outline-variant/50 dark:border-dark-outline-variant/60 bg-light-surface-container dark:bg-dark-surface-container shadow-2xl">
-            <button
-              type="button"
-              onClick={() => {
-                setActiveFilter('All');
-                setSearchQuery('');
-                setIsMobileEditorOpen(false);
-              }}
-              aria-label="All notes"
-              aria-current={activeFilter === 'All' && !searchQuery ? 'page' : undefined}
-              className={`flex-1 h-12 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
-                activeFilter === 'All' && !searchQuery
-                  ? 'text-on-card-mint'
-                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
-              }`}
-            >
-              <span className={`material-symbols-outlined text-[22px] ${activeFilter === 'All' && !searchQuery ? 'text-on-card-mint' : ''}`} aria-hidden="true">grid_view</span>
-              <span className="font-label text-[10px] leading-none font-semibold">Notes</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => searchInputRef.current?.focus()}
-              aria-label="Search notes"
-              className="flex-1 h-12 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-light-on-surface-variant dark:text-dark-on-surface-variant transition-colors cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-[22px]" aria-hidden="true">search</span>
-              <span className="font-label text-[10px] leading-none font-semibold">Search</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleCreateNote(false)}
-              aria-label="New note"
-              className="flex-1 h-12 rounded-2xl flex flex-col items-center justify-center gap-0.5 cursor-pointer"
-            >
-              <span className="w-9 h-9 rounded-full bg-card-mint text-on-card-mint flex items-center justify-center shadow">
-                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">add</span>
-              </span>
-              <span className="font-label text-[10px] leading-none font-semibold text-light-on-surface-variant dark:text-dark-on-surface-variant">New</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleOpenAccount()}
-              aria-label="Bansify Account"
-              className="flex-1 h-12 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-light-on-surface-variant dark:text-dark-on-surface-variant transition-colors cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
-                {account ? 'account_circle' : 'person_outline'}
-              </span>
-              <span className="font-label text-[10px] leading-none font-semibold">
-                {account ? 'Account' : 'Sign in'}
-              </span>
-            </button>
-          </div>
-        </nav>
+          <WifiOff className="w-3.5 h-3.5 shrink-0" />
+          <span>Offline — notes saved locally</span>
+        </div>
       )}
 
-      {/* Voice Note Dictation Modal */}
+      {/* Shared Bansify Account Sheet (identical to Bansify Mail) */}
+      <AccountSheet
+        isOpen={accountSheetOpen}
+        anchorEl={accountAnchor}
+        account={account}
+        sessionInfo={sessionInfo}
+        theme={theme}
+        onClose={() => setAccountSheetOpen(false)}
+        onSignIn={handleSignIn}
+        onSwitchAccount={handleSwitchAccount}
+        onSignOutSlot={handleSignOutSlot}
+        onSignOutAll={handleSignOutAll}
+        onToggleTheme={() => setIsDarkMode((v) => !v)}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+        onError={showToast}
+      />
+
+      {/* Voice Note Modal */}
       <VoiceRecorderModal
         isOpen={isVoiceModalOpen}
         onClose={() => setIsVoiceModalOpen(false)}
         onSaveVoiceMemo={handleSaveVoiceMemo}
       />
 
-      {/* Offline banner (Mail-style: never claim a number we cannot back up) */}
-      {isOffline && (
-        <div
-          role="status"
-          className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-1.5rem)] max-w-md px-4 py-2 rounded-2xl bg-card-peach text-on-card-peach font-label text-xs font-semibold shadow-xl flex items-center justify-center gap-2 text-center flex-wrap animate-fade-in"
-        >
-          <span className="material-symbols-outlined text-[16px]">wifi_off</span>
-          <span>Offline — notes save on this device and sync when you reconnect</span>
-        </div>
-      )}
-
-      {/* Account & Vault Settings Modal */}
-      <AccountModal
-        isOpen={isAccountModalOpen}
-        onClose={() => setIsAccountModalOpen(false)}
-        isDarkMode={isDarkMode}
-        onToggleTheme={() => setIsDarkMode(!isDarkMode)}
-        totalNotes={activeNotes.length}
-        pinnedCount={activeNotes.filter((n) => n.pinned).length}
-        completedTasksCount={completedTasksCount}
-        onExportAllNotes={handleExportAllNotes}
-        onResetSampleNotes={handleResetSampleNotes}
-        account={account}
-        syncState={syncState}
-        lastSyncedAt={lastSyncedAt}
-        syncError={syncError}
-        onSignIn={handleSignIn}
-        onSignOut={handleSignOut}
-        onSyncNow={handleSyncNow}
-        syncPrefs={syncPrefs}
-        quota={quota}
-        onUpdateSyncPrefs={handleUpdateSyncPrefs}
-        onImportNotes={handleImportNotes}
-        onEmptyTrash={handleEmptyTrash}
-      />
-
-      {/* Tactile Toast Feedback Banner */}
+      {/* Toast */}
       {toastMessage && (
         <div
           role="status"
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-light-inverse-surface dark:bg-dark-inverse-surface text-light-inverse-on-surface dark:text-dark-inverse-on-surface font-label text-xs font-semibold shadow-xl flex items-center gap-2 animate-fade-in"
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-light-inverse-surface dark:bg-dark-inverse-surface text-light-inverse-on-surface dark:text-dark-inverse-on-surface text-xs font-semibold shadow-xl flex items-center gap-2 animate-fade-in"
         >
-          <span className="material-symbols-outlined text-[16px] text-card-mint">
-            check_circle
-          </span>
+          <CheckCircle2 className="w-3.5 h-3.5 text-card-mint dark:text-emerald-600 shrink-0" />
           <span>{toastMessage}</span>
         </div>
       )}

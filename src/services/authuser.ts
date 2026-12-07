@@ -1,11 +1,16 @@
 // =============================================================================
 // Per-tab account selector (`authuser`) for the web app.
 //
-// Google's Gmail puts the account in the URL: /u/0/, /u/1/ ... Each tab owns
-// one account, and every API call carries the selector so the Worker can ask
-// Accounts for THAT slot without touching the browser-wide active cookie.
-// Same contract as Bansify Mail (src/services/authuser.ts).
+// Same contract as Bansify Mail (src/services/authuser.ts):
+//   /u/0/, /u/1/ ...            canonical (0..5)
+//   /notes/u/1/                 alias
+//   /?authuser=1, /?u=1         query fallback
+//
+// Each tab owns one account, and every API call carries the selector so the
+// Worker asks Accounts for THAT slot without touching the browser-wide cookie.
 // =============================================================================
+
+export const MAX_AUTHUSER = 5;
 
 const INDEX_RE = /^\d$/;
 const SLOT_RE = /^[a-f]$/;
@@ -16,15 +21,23 @@ export function normalizeAuthUser(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const value = raw.trim().toLowerCase();
   if (!value) return null;
-  if (INDEX_RE.test(value)) return Number(value) <= 5 ? value : null;
+  if (INDEX_RE.test(value)) return Number(value) <= MAX_AUTHUSER ? value : null;
   if (SLOT_RE.test(value)) return value;
   const local = value.includes('@') ? value.split('@')[0] : value;
   return USERNAME_RE.test(local) ? local : null;
 }
 
-/** The selector for this tab: ?authuser= / ?u= in the URL, else "0". */
+/** `/u/2/` or `/notes/u/2/` -> "2". Null when the path carries no index. */
+function selectorFromPath(pathname: string): string | null {
+  const match = /^\/(?:notes\/)?u\/(\d)(?:\/|$)/.exec(pathname);
+  return match ? normalizeAuthUser(match[1]) : null;
+}
+
+/** The selector for this tab: `/u/<n>/` in the path, else `?authuser=` / `?u=`, else "0". */
 export function currentAuthUser(): string {
   try {
+    const fromPath = selectorFromPath(window.location.pathname);
+    if (fromPath !== null) return fromPath;
     const params = new URLSearchParams(window.location.search);
     return (
       normalizeAuthUser(params.get('authuser')) ??
@@ -37,10 +50,30 @@ export function currentAuthUser(): string {
 }
 
 /** Headers the Worker forwards to Accounts (both spellings, like Mail). */
-export function authUserHeaders(): Record<string, string> {
-  const selector = currentAuthUser();
+export function authUserHeaders(selector = currentAuthUser()): Record<string, string> {
   return {
     'X-Gothwad-Authuser': selector,
     'X-Bansify-Authuser': selector,
   };
+}
+
+/** Canonical path for an account slot (`/u/0/`, `/u/1/`, ...). */
+export function authUserPath(index: number): string {
+  const clamped = Number.isInteger(index) ? Math.min(Math.max(index, 0), MAX_AUTHUSER) : 0;
+  return `/u/${clamped}/`;
+}
+
+/** Account change in the same tab: pushes a history entry so Back works. */
+export function navigateToAccount(index: number): void {
+  const next = `${authUserPath(index)}${window.location.hash}`;
+  if (`${window.location.pathname}${window.location.hash}` !== next) {
+    window.history.pushState({ authuser: index }, '', next);
+  }
+}
+
+/** Listen for Back/Forward between `/u/0/` and `/u/1/`. */
+export function onUrlAccountChange(handler: (selector: string) => void): () => void {
+  const listener = () => handler(currentAuthUser());
+  window.addEventListener('popstate', listener);
+  return () => window.removeEventListener('popstate', listener);
 }

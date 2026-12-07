@@ -55,6 +55,14 @@ import {
 } from './notes.js';
 import { getSettings, updateSettings } from './settings.js';
 import { syncPush, syncPull } from './sync.js';
+import { authUserFromRequest } from './authuser.js';
+import {
+  listAccounts,
+  switchAccount,
+  signOutAccount,
+  signOutAllAccounts,
+  addAccountResponse,
+} from './accounts.js';
 
 async function requireSession(request, env, config) {
   const session = await resolveSession(request, env, config);
@@ -135,6 +143,44 @@ async function handleSessionMeta(request, env, config) {
   const session = await requireSession(request, env, config);
   const meta = await metaPayload(env, config, session);
   return json({ ok: true, authenticated: true, meta: true, ...meta });
+}
+
+async function handleAccounts(request, env, config, url, path) {
+  const selector = authUserFromRequest(request);
+
+  if (path === '/api/accounts' && request.method === 'GET') {
+    const payload = await listAccounts(request, config, selector);
+    return json({ ok: true, ...payload });
+  }
+
+  if (path === '/api/accounts/add' && request.method === 'GET') {
+    const session = await resolveSession(request, env, config).catch(() => null);
+    const rawIdx = url.searchParams.get('authuser');
+    const nextIdx = rawIdx && /^\d$/.test(rawIdx) ? Number(rawIdx) : undefined;
+    return addAccountResponse(config, session, nextIdx);
+  }
+
+  if (path === '/api/accounts/switch' && request.method === 'POST') {
+    assertSafeWrite(request, config);
+    const body = await readJson(request, 4 * 1024);
+    const payload = await switchAccount(request, config, body, selector);
+    return json({ ok: true, ...payload });
+  }
+
+  if (path === '/api/accounts/signout' && request.method === 'POST') {
+    assertSafeWrite(request, config);
+    const body = await readJson(request, 4 * 1024);
+    const payload = await signOutAccount(request, config, body, selector);
+    return json({ ok: true, ...payload });
+  }
+
+  if (path === '/api/accounts/signout-all' && request.method === 'POST') {
+    assertSafeWrite(request, config);
+    const payload = await signOutAllAccounts(request, config, selector);
+    return json(payload);
+  }
+
+  throw new HttpError(404, 'not_found', 'Route not found.');
 }
 
 async function handleNotes(request, env, config, url, path) {
@@ -378,6 +424,8 @@ export default {
         response = await handleSession(request, env, config, url);
       } else if (path === '/api/session/meta') {
         response = await handleSessionMeta(request, env, config);
+      } else if (path === '/api/accounts' || path.startsWith('/api/accounts/')) {
+        response = await handleAccounts(request, env, config, url, path);
       } else if (path === '/api/settings') {
         response = await handleSettings(request, env, config);
       } else if (path === '/api/sync/push' || path === '/api/sync/pull') {
@@ -391,7 +439,7 @@ export default {
       }
 
       // Retention: purge tombstones past the window (best-effort, never blocks).
-      if (response.ok && request.method !== 'GET') {
+      if (response.ok && request.method !== 'GET' && !path.startsWith('/api/accounts')) {
         try {
           const session = await resolveSession(request, env, config).catch(() => null);
           if (session) {

@@ -1,3 +1,17 @@
+export type SyncState = 'signed-out' | 'syncing' | 'synced' | 'offline' | 'error';
+
+export type FilterTab =
+  | 'All'
+  | 'Pinned'
+  | 'Product'
+  | 'Design'
+  | 'Personal'
+  | 'Dev'
+  | 'Reading'
+  | 'Travel'
+  | 'Archived'
+  | 'Trash';
+
 export type NoteColor =
   | 'peach'
   | 'purple'

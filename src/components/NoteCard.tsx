@@ -1,58 +1,151 @@
 import React from 'react';
-import { COLOR_THEMES, Note } from '../types';
+import {
+  BookOpen,
+  CheckSquare,
+  Code2,
+  Mic,
+  Palette,
+  Pin,
+  Plane,
+  Rocket,
+  Square,
+  StickyNote,
+  User,
+} from 'lucide-react';
+import { COLOR_THEMES, type Note, type NoteCategory } from '../types';
 import { ScallopedBadge } from './ScallopedBadge';
+
+const CATEGORY_ICON: Record<
+  NoteCategory,
+  React.ComponentType<{ className?: string; strokeWidth?: number }>
+> = {
+  Product: Rocket,
+  Design: Palette,
+  Personal: User,
+  Dev: Code2,
+  Reading: BookOpen,
+  Travel: Plane,
+};
 
 interface NoteCardProps {
   note: Note;
   isSelected?: boolean;
+  variant?: 'pastel-pinned' | 'tonal-bento' | 'list';
+  radiusClass?: string;
   onSelect: (noteId: string) => void;
   onTogglePin: (e: React.MouseEvent, noteId: string) => void;
   onToggleCheckItem?: (e: React.MouseEvent, noteId: string, itemId: string) => void;
-  variant?: 'pastel-pinned' | 'tonal-bento';
 }
 
 export const NoteCard: React.FC<NoteCardProps> = ({
   note,
   isSelected = false,
+  variant = 'tonal-bento',
+  radiusClass,
   onSelect,
   onTogglePin,
   onToggleCheckItem,
-  variant = 'tonal-bento',
 }) => {
   const theme = COLOR_THEMES[note.color] || COLOR_THEMES.peach;
-  const isPastel = variant === 'pastel-pinned';
-
+  const Icon = CATEGORY_ICON[note.category] || StickyNote;
   const completedCount = note.checklist.filter((item) => item.checked).length;
   const totalChecklist = note.checklist.length;
+  const preview =
+    note.body.trim() ||
+    note.checklist.map((i) => i.text).join(' · ') ||
+    'Empty note';
 
-  if (isPastel) {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      onSelect(note.id);
+    }
+  };
+
+  if (variant === 'list') {
     return (
       <div
         role="button"
         tabIndex={0}
         onClick={() => onSelect(note.id)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onSelect(note.id);
-          }
-        }}
-        className={`group h-full relative overflow-hidden rounded-[24px] ${theme.bgClass} ${theme.textClass} p-4 flex flex-col justify-between gap-3 cursor-pointer text-left transition-all duration-150 ease-out hover:scale-[1.01] active:scale-[0.99] ${
+        onKeyDown={handleKeyDown}
+        className={`group flex items-center gap-3.5 px-4 py-3.5 cursor-pointer text-left transition-colors ${
+          radiusClass || 'rounded-[18px]'
+        } ${
+          isSelected
+            ? 'bg-light-surface-container-highest dark:bg-dark-surface-container-highest ring-1 ring-light-primary/50 dark:ring-dark-primary/50'
+            : 'bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high'
+        }`}
+      >
+        <span
+          className={`w-9 h-9 rounded-[12px] ${theme.iconBgClass} flex items-center justify-center shrink-0`}
+        >
+          <Icon className="w-4 h-4" strokeWidth={2} />
+        </span>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <h3 className="text-[14.5px] font-semibold text-light-on-surface dark:text-dark-on-surface truncate">
+              {note.title || 'Untitled note'}
+            </h3>
+            <span className="hidden sm:inline-block text-[11px] font-medium text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
+              {note.category}
+            </span>
+          </div>
+          <p className="text-[13px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate mt-0.5">
+            {preview}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {totalChecklist > 0 && (
+            <span className="text-[11px] font-mono text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+              {completedCount}/{totalChecklist}
+            </span>
+          )}
+          <span className="text-[11px] font-mono text-light-outline dark:text-dark-outline tabular-nums">
+            {note.updatedAt}
+          </span>
+          {!note.trashed && (
+            <button
+              type="button"
+              onClick={(e) => onTogglePin(e, note.id)}
+              aria-label={note.pinned ? 'Unpin note' : 'Pin note'}
+              className={`w-7 h-7 rounded-full flex items-center justify-center transition-opacity cursor-pointer hover:bg-black/10 dark:hover:bg-white/10 ${
+                note.pinned
+                  ? 'opacity-100 text-amber-600 dark:text-card-peach'
+                  : 'opacity-40 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 text-light-on-surface-variant dark:text-dark-on-surface-variant'
+              }`}
+            >
+              <Pin className={`w-3.5 h-3.5 ${note.pinned ? 'fill-current' : ''}`} strokeWidth={2} />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (variant === 'pastel-pinned' && note.color !== 'surface') {
+    return (
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => onSelect(note.id)}
+        onKeyDown={handleKeyDown}
+        className={`group h-full relative overflow-hidden rounded-[22px] ${theme.bgClass} ${theme.textClass} p-4 flex flex-col justify-between gap-3 cursor-pointer text-left transition-transform duration-150 ease-out active:scale-[0.99] ${
           isSelected
             ? 'ring-2 ring-light-primary dark:ring-dark-primary ring-offset-2 ring-offset-light-surface dark:ring-offset-dark-surface'
             : ''
         }`}
       >
-        {/* Bottom-Right Scalloped Watermark */}
         <ScallopedBadge
-          variant="watermark"
-          className={`absolute -right-5 -bottom-5 w-24 h-24 ${theme.textClass} opacity-10 transition-transform duration-200 group-hover:rotate-12`}
+          className={`absolute -right-5 -bottom-5 w-24 h-24 ${theme.textClass} opacity-[0.09] transition-transform duration-200 group-hover:rotate-6`}
         />
 
-        <div className="relative z-10 flex flex-col gap-2.5">
+        <div className="relative z-10 flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
             <span
-              className={`px-2.5 py-0.5 rounded-full ${theme.badgeBgClass} font-label text-xs font-semibold tracking-wide whitespace-nowrap shrink-0`}
+              className={`px-2.5 py-0.5 rounded-full ${theme.badgeBgClass} text-[11px] font-semibold whitespace-nowrap shrink-0`}
             >
               {note.category}
             </span>
@@ -60,42 +153,32 @@ export const NoteCard: React.FC<NoteCardProps> = ({
               type="button"
               onClick={(e) => onTogglePin(e, note.id)}
               aria-label={note.pinned ? 'Unpin note' : 'Pin note'}
-              title={note.pinned ? 'Unpin note' : 'Pin note'}
-              className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-black/10 transition-colors"
+              className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-black/10 transition-colors cursor-pointer"
             >
-              <span
-                className={`material-symbols-outlined icon-sm ${
-                  note.pinned ? 'material-filled' : ''
-                }`}
-              >
-                push_pin
-              </span>
+              <Pin className={`w-3.5 h-3.5 ${note.pinned ? 'fill-current' : ''}`} strokeWidth={2} />
             </button>
           </div>
 
-          <h3 className="font-title text-[16px] leading-[22px] font-medium text-balance">
-            {note.title || 'Untitled Note'}
+          <h3 className="text-[15.5px] leading-[21px] font-semibold text-balance">
+            {note.title || 'Untitled note'}
           </h3>
 
           {note.checklist.length > 0 ? (
-            <ul className="flex flex-col gap-1.5">
+            <ul className="flex flex-col gap-1.5 pt-0.5">
               {note.checklist.slice(0, 3).map((item) => (
                 <li
                   key={item.id}
-                  onClick={(e) =>
-                    onToggleCheckItem && onToggleCheckItem(e, note.id, item.id)
-                  }
+                  onClick={(e) => onToggleCheckItem?.(e, note.id, item.id)}
                   className="flex items-center gap-1.5 hover:opacity-80 transition-opacity"
                 >
+                  {item.checked ? (
+                    <CheckSquare className="w-3.5 h-3.5 shrink-0" strokeWidth={2.1} />
+                  ) : (
+                    <Square className="w-3.5 h-3.5 shrink-0 opacity-75" strokeWidth={2} />
+                  )}
                   <span
-                    className="material-symbols-outlined icon-sm shrink-0"
-                    aria-hidden="true"
-                  >
-                    {item.checked ? 'check_box' : 'check_box_outline_blank'}
-                  </span>
-                  <span
-                    className={`font-body text-[13px] leading-[18px] truncate ${
-                      item.checked ? 'line-through opacity-75' : ''
+                    className={`text-[13px] leading-[18px] truncate ${
+                      item.checked ? 'line-through opacity-70' : ''
                     }`}
                   >
                     {item.text}
@@ -104,21 +187,17 @@ export const NoteCard: React.FC<NoteCardProps> = ({
               ))}
               {note.checklist.length > 3 && (
                 <li className="font-mono text-[11px] opacity-75 pl-5 tabular-nums">
-                  +{note.checklist.length - 3} more items
+                  +{note.checklist.length - 3} more
                 </li>
               )}
             </ul>
           ) : (
-            <p className="font-body text-[13px] leading-[18px] line-clamp-3 opacity-90">
-              {note.body}
-            </p>
+            <p className="text-[13px] leading-[18px] line-clamp-3 opacity-85">{preview}</p>
           )}
         </div>
 
         <div className="relative z-10 flex items-center justify-between gap-2 pt-1">
-          <span className="font-mono text-[12px] leading-[16px] font-medium opacity-85 tabular-nums">
-            {note.updatedAt}
-          </span>
+          <span className="font-mono text-[11.5px] opacity-80 tabular-nums">{note.updatedAt}</span>
           {totalChecklist > 0 && (
             <span className="font-mono text-[11px] px-2 py-0.5 rounded-full bg-black/10 tabular-nums">
               {completedCount}/{totalChecklist}
@@ -129,88 +208,66 @@ export const NoteCard: React.FC<NoteCardProps> = ({
     );
   }
 
-  // Tonal Bento Card (Recent Notes)
   return (
     <div
       role="button"
       tabIndex={0}
       onClick={() => onSelect(note.id)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onSelect(note.id);
-        }
-      }}
-      className={`group h-full relative rounded-[24px] bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high p-4 flex flex-col justify-between gap-3 cursor-pointer text-left transition-all duration-150 ease-out ${
+      onKeyDown={handleKeyDown}
+      className={`group h-full relative rounded-[22px] p-4 flex flex-col justify-between gap-3 cursor-pointer text-left transition-colors duration-150 ${
         isSelected
-          ? 'ring-2 ring-card-purple dark:ring-card-purple bg-light-surface-container-high dark:bg-dark-surface-container-high'
-          : ''
+          ? 'bg-light-surface-container-highest dark:bg-dark-surface-container-highest ring-2 ring-light-primary/70 dark:ring-dark-primary/70'
+          : 'bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high'
       }`}
     >
-      <div className="flex flex-col gap-2.5 min-w-0">
+      <div className="flex flex-col gap-2 min-w-0">
         <div className="flex items-center justify-between gap-2">
-          <span
-            className={`w-8 h-8 rounded-[12px] ${theme.iconBgClass} flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105`}
-          >
-            <span className="material-symbols-outlined icon-sm" aria-hidden="true">
-              {note.icon || 'description'}
-            </span>
-          </span>
-
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-2 min-w-0">
             <span
-              className={`font-label text-[12px] leading-[16px] font-semibold ${theme.accentTextClass} whitespace-nowrap`}
+              className={`w-7 h-7 rounded-[10px] ${theme.iconBgClass} flex items-center justify-center shrink-0`}
+            >
+              <Icon className="w-3.5 h-3.5" strokeWidth={2.1} />
+            </span>
+            <span
+              className={`text-[11.5px] font-semibold truncate ${theme.accentTextClass}`}
             >
               {note.category}
             </span>
+          </div>
+
+          {!note.trashed && (
             <button
               type="button"
               onClick={(e) => onTogglePin(e, note.id)}
               aria-label={note.pinned ? 'Unpin note' : 'Pin note'}
-              title={note.pinned ? 'Unpin note' : 'Pin note'}
-              className="opacity-0 group-hover:opacity-100 focus:opacity-100 w-7 h-7 rounded-full flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-container-highest dark:hover:bg-dark-surface-container-highest transition-all"
+              className={`w-7 h-7 rounded-full flex items-center justify-center transition-opacity cursor-pointer hover:bg-black/10 dark:hover:bg-white/10 ${
+                note.pinned
+                  ? 'opacity-100 text-amber-600 dark:text-card-peach'
+                  : 'opacity-45 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 text-light-on-surface-variant dark:text-dark-on-surface-variant'
+              }`}
             >
-              <span
-                className={`material-symbols-outlined icon-sm ${
-                  note.pinned ? 'material-filled' : ''
-                }`}
-              >
-                push_pin
-              </span>
+              <Pin className={`w-3.5 h-3.5 ${note.pinned ? 'fill-current' : ''}`} strokeWidth={2} />
             </button>
-          </div>
+          )}
         </div>
 
-        <h3 className="font-title text-[16px] leading-[22px] font-medium text-light-on-surface dark:text-dark-on-surface text-balance">
-          {note.title || 'Untitled Note'}
+        <h3 className="text-[15.5px] leading-[21px] font-semibold text-light-on-surface dark:text-dark-on-surface text-balance">
+          {note.title || 'Untitled note'}
         </h3>
 
-        {note.category === 'Dev' && note.callouts.length > 0 ? (
-          <p className="font-mono text-[12px] leading-[16px] text-light-on-surface-variant dark:text-dark-on-surface-variant break-words line-clamp-2">
-            {note.body || note.callouts[0].code}
-          </p>
-        ) : (
-          <p className="font-body text-[13px] leading-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant line-clamp-2">
-            {note.body ||
-              note.checklist.map((i) => i.text).join(', ') ||
-              'Empty note...'}
-          </p>
-        )}
+        <p className="text-[13px] leading-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant line-clamp-3">
+          {preview}
+        </p>
       </div>
 
       <div className="flex items-center justify-between gap-2 pt-1">
-        <span className="font-mono text-[12px] leading-[16px] text-light-outline dark:text-dark-outline tabular-nums">
+        <span className="font-mono text-[11.5px] text-light-outline dark:text-dark-outline tabular-nums">
           {note.updatedAt}
         </span>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2">
           {note.voiceMemos.length > 0 && (
-            <span
-              title={`${note.voiceMemos.length} voice note`}
-              className="material-symbols-outlined icon-sm text-card-purple"
-            >
-              graphic_eq
-            </span>
+            <Mic className="w-3.5 h-3.5 text-light-primary dark:text-card-purple" strokeWidth={2} />
           )}
           {totalChecklist > 0 && (
             <span className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
