@@ -1,22 +1,70 @@
+# =============================================================================
+# Bansify Notes Worker config. NO SECRETS IN THIS FILE.
+# 100% Cloudflare native: Workers + D1 (`notes` database). Zero Supabase —
+# the same stack as Bansify Mail and Browser, so one Bansify Account unlocks
+# every app with no vendor lock-in.
+#
+# THIS FILE IS THE SOURCE OF TRUTH. Whatever is typed in the Cloudflare
+# dashboard under "Variables" (plain text) is overwritten by the next deploy;
+# only encrypted "Secrets" survive a deploy untouched. `keep_vars = true`
+# below stops a deploy from deleting dashboard variables that are NOT listed
+# here.
+#
+# This Worker needs NO secrets: auth is verified against Bansify Accounts on
+# every request (cookie session or OAuth bearer), never stored here.
+#
+# Route (production): api.notes.bansify.com -> this Worker (custom domain).
+# Optional same-origin route (like Mail's mail.bansify.com/api/*):
+#   notes.bansify.com/api/* -> this Worker
+# The web app prefers same-origin /api and falls back to api.notes.bansify.com.
+# =============================================================================
+
 name = "notes"
 main = "worker/src/index.js"
 compatibility_date = "2026-12-01"
+
+# Do not delete dashboard-only variables on deploy.
+keep_vars = true
+
+# Worker Previews: Workers Builds runs `npx wrangler preview` for every
+# NON-production branch (pull requests). That command refuses to start unless
+# the config has a `previews` block. It is deliberately EMPTY: a Preview gets
+# only the bindings listed here, so an unreviewed branch build has NO D1
+# database. Production deploys (`npx wrangler deploy`) ignore this block.
+previews = {}
 
 # Live on the custom domain (also notes.bansify.workers.dev)
 [[routes]]
 pattern = "api.notes.bansify.com"
 custom_domain = true
 
-# D1 — primary vault storage
+# D1 — primary notes storage (one row per note, see worker/src/db.js)
 [[d1_databases]]
 binding = "DB"
 database_name = "notes"
 database_id = "91f7d0e7-b02e-42d9-ab53-090c734dd510"
 
-# KV — reserved for a future read cache, not used by the worker today
+# KV — short-lived Accounts verification cache (60 s), never vault data
 [[kv_namespaces]]
 binding = "VAULT"
 id = "f7cb05cd69624b9486819ce34febc918"
 
-# Vault writes stay disabled until the shared token exists:
-#   wrangler secret put NOTES_API_TOKEN
+[vars]
+APP_DOMAIN = "bansify.com"
+# AUTH_HUB_URL = base for every SERVER-side Accounts call (/api/auth/me,
+# /oauth/userinfo). It must be a host that reaches the Accounts Worker, so
+# it is Accounts' Custom Domain. Cloudflare does not run a same-zone Worker
+# behind a Pages host for a server-to-server call: accounts.bansify.com
+# answers HTML there and Notes would report 503 accounts_unexpected_response.
+AUTH_HUB_URL = "https://api.bansify.com"
+# AUTH_SIGNIN_URL = browser-facing Accounts links only (sign-in redirect,
+# accountUrl, account widget). Optional; falls back to AUTH_HUB_URL.
+AUTH_SIGNIN_URL = "https://accounts.bansify.com"
+NOTES_URL = "https://notes.bansify.com"
+ENVIRONMENT = "production"
+# Extra allowed origins, comma-separated (e.g. a Pages preview URL).
+ALLOWED_ORIGINS = ""
+# Per-note JSON cap (D1 rejects rows above 2 MB).
+MAX_NOTE_BYTES = "1500000"
+# Fair-use quota per mailbox, 50 MB like Mail.
+QUOTA_BYTES = "52428800"

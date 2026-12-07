@@ -1,0 +1,27 @@
+{
+  "name": "Bansify Notes",
+  "short_name": "Notes",
+  "description": "An expressive, tactile pastel Bento notes workspace for capturing thoughts, interactive checklists, technical specs and voice notes. Part of the Bansify ecosystem — one Bansify Account unlocks Mail, Drive, Store and more.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#121118",
+  "theme_color": "#121118",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

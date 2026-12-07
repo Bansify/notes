@@ -2,119 +2,192 @@
 
 An expressive, tactile pastel Bento notes workspace for capturing thoughts, interactive checklists, technical specs and voice notes.
 
-Part of the Bansify ecosystem (Browser, Mail, Drive, Files, Store) — same calm dark canvas, Space Grotesk headings and tactile 120 ms transitions, so switching between apps feels seamless.
+Part of the Bansify ecosystem (Browser, Mail, Drive, Files, Store) — same calm canvas, Space Grotesk headings and tactile transitions, so switching between apps feels seamless. Notes mirrors Bansify Mail and Bansify Browser end to end: **one Bansify Account unlocks Mail, Browser and Notes with the same sign-in**, and notes sync across every device.
 
 ## Status
 
 | Piece | State |
 | --- | --- |
-| Web app (React + Vite) | Done — source in this repo |
-| Local vault (notes, theme, export/import) | Done — browser `localStorage` |
-| Voice notes | Done — MediaRecorder, in-browser only |
+| Web app (React + Vite + Tailwind 4) | Done — source in this repo |
 | Cloudflare Pages project | Live — `bansifynotes` → https://notes.bansify.com (Git-connected, builds on push to `main`) |
-| Cloudflare Worker / API | Live — `notes` → https://api.notes.bansify.com (vault sync in D1, writes locked until a token is set) |
-| D1 database | Created — `notes`, table `vaults`, bound to the worker as `DB` |
-| Bansify Account SSO (OAuth 2.0 + PKCE, S256) | Live — public client `gothwad-notes`, redirect `https://notes.bansify.com/oauth/callback` |
-| Vault sync (local-first) | Live — localStorage stays the source of truth, debounced push to D1, merge on pull |
+| Cloudflare Worker / API | Live — `notes` → https://api.notes.bansify.com (D1-native, same pattern as Mail) |
+| D1 database | `notes` — tables `notes`, `notes_settings`, legacy `vaults`; bound as `DB` |
+| Bansify Account SSO (OAuth 2.0 + PKCE, S256) | Live — public client `gothwad-notes`, scope `profile email notes offline_access` |
+| Per-note two-way sync (Browser-style) | Done — push/pull with cursor, tombstones, last-write-wins |
+| Multi-account per tab (`/u/0`…`/u/5`) | Done — `X-Gothwad-Authuser` / `X-Bansify-Authuser` selector, forwarded to Accounts |
+| Two-stage Trash + retention window | Done — 7/30/90 days, per user |
+| Legacy whole-vault compat (`/api/vault`) | Done — old clients keep working, mapped onto per-note storage |
+| Local-first vault | Done — `localStorage` stays the source of truth, syncs when signed in |
+| PWA (installable) | Done — manifest + service worker (`/api/*` never cached) |
 
 ## Stack
 
-- React 19 + TypeScript
-- Vite 8 (`@vitejs/plugin-react`)
-- Tailwind CSS 4 (`@tailwindcss/vite`)
-- `lucide-react` icons, `motion` for transitions
-- Offline-first: the vault is stored in the browser under `bansify_notes_vault_v1` and `bansify_notes_theme_v1`; when signed in it also syncs to D1 through the worker
+- React 19 + TypeScript, Vite 8, Tailwind CSS 4
+- Cloudflare Workers (REST API) + Cloudflare D1 (SQLite) — zero Supabase, zero vendor lock-in
+- Bansify Accounts for auth (never a Notes-owned password, never a shared secret in the repo)
+- `lucide-react` icons, Material Symbols, `motion` transitions
+- `vite-plugin-pwa` service worker — app shell offline, API always network
+
+## How sync works (Bansify Browser rules)
+
+Notes are **local-first**: the vault lives in `localStorage` (`bansify_notes_vault_v1`) and the app works fully offline. When a Bansify Account is signed in, the sync engine (`src/services/sync.ts`) does exactly what Bansify Browser does:
+
+1. **Push full local state** — `POST /api/sync/push` with `{ device, notes[], deletedIds[] }`. Last-write-wins per note on `updated_at`; a stale push never overwrites a newer server row.
+2. **Pull changes since cursor** — `GET /api/sync/pull?since=<cursor>`. The cursor is the max `updated_at` seen; tombstones (`deleted = 1`) arrive as `deletedIds` and remove the note locally.
+3. **Per-note last-write-wins merge** — `planMerge` keeps the newer `updated_at` per note, deletes locally tombstoned ids, never resurrects a deleted note.
+4. **Two-stage Trash** — first delete moves the note to Trash (syncs, restorable), second delete tombstones it (syncs everywhere). Tombstones are purged after the per-user retention window (7/30/90 days).
+5. **Demo seeds never upload** — untouched `INITIAL_NOTES` stay on the device; only edited seeds and real notes sync.
+6. **Offline** — nothing is lost: edits stay in `localStorage`, the next sync pushes full state. The tombstone queue holds only permanent deletes and is cleared after a successful push.
+
+## How auth works (Bansify Mail rules)
+
+Source of truth for identity is Bansify Accounts — Notes never stores credentials.
+
+- **Cookie path (web)** — the app calls same-origin `/api/*`; the Worker forwards the `.bansify.com` session cookies to `GET https://api.bansify.com/api/auth/me` and gets back `authenticated` + the six account slots.
+- **Bearer path (native/OAuth)** — the Worker verifies via `GET https://api.bansify.com/oauth/userinfo`, requiring `client_id = gothwad-notes` (or `bansify-notes`) and the `notes` scope. A token for another Bansify app is a **403**, never a session.
+- **401 means ONLY "signed out"** — every other Accounts failure (3xx, HTML, timeout, 5xx) is a **503 with its own code**, never a 401. No sign-in redirect loops.
+- **Per-tab account selector** — every request carries `X-Gothwad-Authuser` / `X-Bansify-Authuser` (or `?authuser=` / `?u=`), so Tab A on `/u/0` reads account A while Tab B on `/u/1` reads account B. The selector is validated strictly (`0`–`5`, slot letters `a`–`f`, or a username) before it reaches Accounts.
+- **Email is derived** — Accounts stores username only; Notes derives `username@APP_DOMAIN`.
+- **Cookie writes are same-origin only** — CSRF guard: `Origin` must be allow-listed (or a Bearer token, which pages cannot attach cross-site). A declared non-JSON `Content-Type` is rejected; bodiless DELETE is fine.
+- **Verification cache** — Accounts results are cached in KV for 60 s, exactly like Mail.
+- **Session rotation** — rotated Accounts cookies seen upstream are copied back to the browser, so a refreshing Accounts session never gets stranded.
+
+The web client uses the shared-inflight request pattern (`src/services/sessionClient.ts`): identity-first boot (`/api/session?meta=0`), then deferred counts/quota/settings (`/api/session/meta`), never blocking first paint — same startup rule as Mail.
+
+## API surface
+
+All JSON; everything except `/health` needs a signed-in Bansify Account. User scoping is enforced server-side on every query.
+
+```
+GET    /health                             public: D1 readiness + config booleans (never values)
+GET    /api/session?meta=0                 identity only (one Accounts call, no D1)
+GET    /api/session                        identity + vault stats in one response
+GET    /api/session/meta                   deferred stats: counts, quota, settings
+GET    /api/notes?filter=&q=&limit=&before=   list (search + pagination)
+GET    /api/notes/:id                      one note
+POST   /api/notes                          create a note
+PATCH  /api/notes/:id                      update a note (partial)
+DELETE /api/notes/:id                      trash; second delete tombstones
+POST   /api/notes/:id/restore              un-trash
+POST   /api/notes/batch                    { ids[], action } pin/archive/unarchive/trash/restore/delete
+DELETE /api/notes/trash                    empty Trash (tombstone everything trashed)
+GET    /api/settings                       sync prefs + retention + quota
+PATCH  /api/settings                       { syncEnabled?, autoSync?, retentionDays? } (7|30|90)
+POST   /api/sync/push                      { device, notes[], deletedIds[] }
+GET    /api/sync/pull?since=&limit=        changed rows since cursor, incl. tombstones
+GET    /api/vault                          legacy: whole vault (compat shim over per-note storage)
+PUT    /api/vault                          legacy: replace vault
+DELETE /api/vault                          legacy: tombstone everything
+```
+
+Errors: `{ ok: false, error: <code>, message: <human> }`. `401 unauthenticated` carries `signinUrl`.
+
+## D1 schema (`worker/schema.sql`)
+
+```sql
+CREATE TABLE IF NOT EXISTS notes_settings (
+  username TEXT PRIMARY KEY,
+  sync_enabled INTEGER NOT NULL DEFAULT 1,
+  auto_sync_enabled INTEGER NOT NULL DEFAULT 1,
+  retention_days INTEGER NOT NULL DEFAULT 30,
+  quota_bytes INTEGER NOT NULL DEFAULT 52428800,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notes (
+  id TEXT PRIMARY KEY,
+  username TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT 'Product',
+  color TEXT NOT NULL DEFAULT 'surface',
+  icon TEXT NOT NULL DEFAULT 'note',
+  pinned INTEGER NOT NULL DEFAULT 0,
+  archived INTEGER NOT NULL DEFAULT 0,
+  trashed INTEGER NOT NULL DEFAULT 0,
+  locked INTEGER NOT NULL DEFAULT 0,
+  checklist_title TEXT,
+  checklist_json TEXT NOT NULL DEFAULT '[]',
+  body TEXT NOT NULL DEFAULT '',
+  callouts_json TEXT NOT NULL DEFAULT '[]',
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  attachments_json TEXT NOT NULL DEFAULT '[]',
+  voice_memos_json TEXT NOT NULL DEFAULT '[]',
+  deleted INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notes_user_updated ON notes(username, updated_at);
+CREATE INDEX IF NOT EXISTS idx_notes_user_trash ON notes(username, trashed, deleted);
+```
+
+The Worker auto-bootstraps this schema idempotently on first request (like Mail), so a fresh deploy needs no manual migration; `schema.sql` is the reference for fresh databases (`npm run worker:db:migrate:remote`).
 
 ## Source map
 
 ```
-index.html                      app shell
-src/main.tsx                    React entry
-src/App.tsx                     workspace, vault load/save, theme, export/import
-src/types.ts                    note types + seed content
-src/index.css                   Tailwind + design tokens
-src/components/NoteCard.tsx     Bento note card
-src/components/NoteEditor.tsx   rich note editor, checklists, attachments
+index.html                        app shell
+src/main.tsx                      React entry
+src/App.tsx                       workspace, session boot, debounced sync, import/export, offline banner
+src/types.ts                      note types + demo seed content (never uploaded, see above)
+src/index.css                     Tailwind + Bansify design tokens
+src/components/NoteCard.tsx       Bento note card
+src/components/NoteEditor.tsx     rich note editor, checklists, attachments
 src/components/VoiceRecorderModal.tsx  voice memo capture
-src/components/AccountModal.tsx account / vault UI (no auth backend yet)
-src/components/ScallopedBadge.tsx     pastel badge
-src/services/oauth.ts           Bansify Account sign-in (PKCE S256), refresh, revoke
-src/services/notesApi.ts        worker client: pull / push / delete vault
-public/oauth/callback/index.html  OAuth redirect target, hands ?code back to the app
-public/assets/aistudio/*.html   exported design references
-metadata.json                   app metadata (name, description, mic permission)
+src/components/AccountModal.tsx   SSO sign-in/out, sync prefs, quota, retention, import/export
+src/components/ScallopedBadge.tsx pastel scallop badge
+src/services/oauth.ts             Bansify Account sign-in (PKCE S256), refresh, revoke
+src/services/notesApi.ts          worker client: session, notes CRUD, settings, sync push/pull, vault compat
+src/services/sessionClient.ts     shared in-flight identity/meta requests (Mail pattern)
+src/services/authuser.ts          per-tab account selector (X-Gothwad-Authuser)
+src/services/sync.ts              two-way sync engine (Browser pattern: push full, pull since cursor)
+src/services/accountWidget.ts     Accounts-hosted account menu, with local fallback
+worker/src/index.js               Worker router (all routes above)
+worker/src/config.js              env/config reading — booleans only, never values
+worker/src/session.js             Accounts session resolution (cookie + bearer)
+worker/src/http.js                CORS, CSRF origin guard, capped JSON reader
+worker/src/authuser.js            authuser normalization (header/query)
+worker/src/db.js                  D1 wrapper + idempotent auto-bootstrap schema
+worker/src/notes.js               per-note storage: validation, LWW upsert, two-stage trash, purge
+worker/src/settings.js            per-user sync prefs + retention + quota
+worker/src/sync.js                push/pull protocol + pure planMerge
+worker/test/*.test.js             node:test unit tests (27 tests)
+public/manifest.json              PWA manifest
+public/icons/icon.svg             app icon
+public/oauth/callback/index.html  OAuth redirect target, forwards ?code to the app
+public/_redirects                 Pages: /oauth/callback static, /api/* never SPA, /* → shell
+wrangler.toml                     Worker config — bindings ONLY, no secrets
 ```
 
 ## Run locally
 
 ```bash
 npm install
-npm run dev      # http://localhost:3000
-npm run build    # -> dist/
-npm run lint     # tsc --noEmit
+
+# Terminal 1 — local Worker on :8787 with local D1/KV (auto-migrates; .dev.vars gives a dev-only bypass)
+cp .dev.vars.example .dev.vars     # ENVIRONMENT=development, DEV_AUTH_USERNAME=pawan
+npm run worker:dev
+
+# Terminal 2 — Vite on :3000, proxying /api to :8787 (same-origin, like production)
+npm run dev
 ```
 
-## Deploy (Cloudflare Pages)
-
-Already connected: project `bansifynotes`, production branch `main`, build command `npm run build`, output directory `dist`, build caching on. Every push to `main` builds and deploys to https://notes.bansify.com (CNAME → `bansifynotes.pages.dev`, proxied).
-
-## Worker (`notes`)
-
-Source in `worker/src/index.js`, schema in `worker/schema.sql`, config in `wrangler.toml`.
-
-| Host | Serves |
-| --- | --- |
-| `api.notes.bansify.com` | worker custom domain (production) |
-| `notes.bansify.workers.dev` | worker default subdomain |
-| `notes.bansify.com` | Pages app |
-
-Bindings: `DB` → D1 database `notes` (table `vaults`), `VAULT` → KV `bansifynotes-vault` (reserved for a read cache, unused today).
-
-| Route | Method | Notes |
-| --- | --- | --- |
-| `/health` | GET | public; pings D1, reports the auth mode |
-| `/api/vault` | GET | the caller's vault (401 without a valid token) |
-| `/api/vault` | PUT | body `{ notes: [] }`, max 5 MB |
-| `/api/vault` | DELETE | drops the caller's vault |
-
-D1 schema:
-
-```sql
-CREATE TABLE IF NOT EXISTS vaults (
-  user TEXT PRIMARY KEY,
-  payload TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-```
-
-### Auth
-
-Every `/api/vault` call carries a Bansify Account access token. The worker verifies it with
-`GET https://api.bansify.com/oauth/userinfo`, requires `client_id = gothwad-notes` and the
-`notes` scope, and keys the vault by the token's `sub`. There is no shared secret in the
-worker and the browser never sends a user id. Verification results are cached in KV for
-60 seconds.
-
-### Sign-in flow
-
-1. `startSignIn()` builds `code_verifier` (64 chars) + `code_challenge` (S256) + `state`,
-   stores them in `sessionStorage`, and redirects to
-   `https://api.bansify.com/oauth/authorize`.
-2. Accounts shows consent and redirects to `https://notes.bansify.com/oauth/callback?code=…&state=…`.
-3. That static page forwards to `/`, where the app checks `state`, exchanges the code at
-   `/oauth/token`, and keeps the tokens in `localStorage` (refreshed a minute before expiry).
-4. Signing out calls `/oauth/revoke` with the bearer token and clears the browser session.
-
-Redeploy with:
+In production the app calls same-origin `/api` (Pages `_redirects` + the Worker route `notes.bansify.com/api/*` behave like Mail's `mail.bansify.com/api/*`); it falls back to `https://api.notes.bansify.com` when no same-origin route is configured. Set `VITE_API_BASE` at build time to override.
 
 ```bash
-wrangler deploy
+npm run build        # production build -> dist/
+npm run lint         # tsc --noEmit
+npm run test:worker  # Worker unit tests (node:test)
 ```
 
-The client is registered in the Accounts database (`ecosystem_apps`, id `gothwad-notes`)
-with scopes `profile email notes offline_access` and the two redirect URIs above.
+## Deploy
+
+1. **Worker** — `npx wrangler login` once, then `npm run worker:deploy`. Secrets: none. Bindings (`DB`, `VAULT`) and public vars live in `wrangler.toml`; `keep_vars = true` protects dashboard-only vars.
+2. **D1** — the Worker auto-creates the schema on first request. For a fresh database: `npm run worker:db:migrate:remote`.
+3. **Pages** — project `bansifynotes` builds `main` automatically (`npm run build`, output `dist/`). `public/_redirects` keeps deep links on the SPA, serves `/oauth/callback` statically and never lets `/*` swallow `/api/*`.
+4. **Accounts** — client `gothwad-notes` must exist in the Accounts database (`ecosystem_apps`) with scopes `profile email notes offline_access` and redirect `https://notes.bansify.com/oauth/callback`.
 
 ## Notes
 
-- `.env.example` is a leftover from the AI Studio scaffold. The app does not read any environment variable today.
-- Data lives only in the browser until a Worker + Bansify Account SSO are added; the export button writes a JSON backup (`bansify-notes-vault-backup.json`).
+- The export button writes a full JSON backup (`bansify-notes-vault-backup.json`); import accepts the same file back.
+- `.dev.vars` is git-ignored and only honoured when `ENVIRONMENT=development` — the production deployment ignores it, so the live Worker never has a bypass.
+- `.env.example` documents the build-time `VITE_*` values; the app has sane defaults and needs none.

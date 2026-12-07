@@ -1,211 +1,412 @@
-/**
- * Bansify Notes API — Cloudflare Worker
- *
- * Live at https://api.notes.bansify.com (and notes.bansify.workers.dev).
- *
- * Routes:
- *   GET    /health          public health check (pings D1)
- *   GET    /api/vault       the caller's vault
- *   PUT    /api/vault       write the caller's vault  ({ notes: [] }, 5 MB cap)
- *   DELETE /api/vault       drop the caller's vault
- *
- * Auth: a Bansify Account access token (OAuth 2.0 + PKCE, public client
- * `gothwad-notes`). The token is verified with Accounts' /oauth/userinfo on
- * every call — no shared secret exists in this worker, and the browser never
- * chooses the user id: the token's `sub` does. A short KV cache (60 s) keeps
- * the upstream verification off the hot path without trusting a stale token
- * for long.
- *
- * Storage: D1 (`notes` database, table `vaults`).
- */
+// =============================================================================
+// Bansify Notes Worker: one Worker, REST API under /api/*.
+//
+// Live at https://api.notes.bansify.com (and notes.bansify.workers.dev).
+// Optionally routed on notes.bansify.com/api/* for same-origin calls, exactly
+// like Mail (mail.bansify.com/api/*). The browser prefers same-origin /api
+// and falls back to this host.
+//
+// Storage is Cloudflare D1 (`env.DB`, database `notes`). Zero Supabase —
+// the same native stack as Bansify Mail and Browser, so one Bansify Account
+// unlocks every app with no vendor lock-in.
+//
+// Endpoints (all JSON; all need a signed-in Accounts session except /health):
+//   GET    /health                          public: D1 readiness + config booleans
+//   GET    /api/session?meta=0              identity only (one Accounts call, no D1)
+//   GET    /api/session                     identity + vault stats in one response
+//   GET    /api/session/meta                deferred stats (counts, quota, settings)
+//   GET    /api/notes?filter=&q=&limit=&before=   list (search + pagination)
+//   GET    /api/notes/:id                   one note
+//   POST   /api/notes                       create a note
+//   PATCH  /api/notes/:id                   update a note (partial)
+//   DELETE /api/notes/:id                   trash, then tombstone on second delete
+//   POST   /api/notes/:id/restore           un-trash a note
+//   POST   /api/notes/batch                 { ids[], action } pin/archive/trash/...
+//   DELETE /api/notes/trash                 empty Trash (tombstone all trashed)
+//   GET    /api/settings                    sync prefs + retention + quota
+//   PATCH  /api/settings                    { syncEnabled?, autoSync?, retentionDays? }
+//   POST   /api/sync/push                   { device, notes[], deletedIds[] }
+//   GET    /api/sync/pull?since=&limit=     changes since a cursor (incl. tombstones)
+//   GET    /api/vault                       legacy whole-vault read (compat shim)
+//   PUT    /api/vault                       legacy whole-vault write (compat shim)
+//   DELETE /api/vault                       tombstone the whole vault
+//
+// Auth: Bansify Accounts, two paths (see session.js) — cookie session for the
+// web app, OAuth bearer for native clients. 401 means ONLY "signed out";
+// every other Accounts failure is a 503 with its own code, never a 401.
+// =============================================================================
 
-const ALLOWED_ORIGINS = [
-  'https://notes.bansify.com',
-  'https://bansifynotes.pages.dev',
-  'http://localhost:3000',
-  'http://localhost:5173',
-];
+import { readConfig, configStatus } from './config.js';
+import { Db } from './db.js';
+import { corsHeaders, errorResponse, HttpError, json, assertSafeWrite, readJson } from './http.js';
+import { resolveSession, signinBaseUrl, takeUpstreamCookies } from './session.js';
+import {
+  validateNote,
+  upsertNote,
+  getNote,
+  listNotes,
+  countNotes,
+  deleteNote,
+  restoreNote,
+  batchNotes,
+  emptyTrash,
+  purgeTombstones,
+  rowToNote,
+} from './notes.js';
+import { getSettings, updateSettings } from './settings.js';
+import { syncPush, syncPull } from './sync.js';
 
-const CLIENT_ID = 'gothwad-notes';
-const REQUIRED_SCOPE = 'notes';
-const MAX_BODY_BYTES = 5 * 1024 * 1024; // 5 MB vault cap
-const VERIFY_CACHE_SECONDS = 60;
+async function requireSession(request, env, config) {
+  const session = await resolveSession(request, env, config);
+  if (!session) {
+    throw new HttpError(401, 'unauthenticated', 'Please sign in.', {
+      signinUrl: signinBaseUrl(config),
+    });
+  }
+  return session;
+}
 
-function corsHeaders(origin) {
-  const allowed = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
+function withCors(response, request, config) {
+  const origin = request.headers.get('Origin') || '';
+  const headers = corsHeaders(origin, config);
+  for (const [key, value] of Object.entries(headers)) response.headers.set(key, value);
+  return response;
+}
+
+/** Copies rotated Accounts cookies back to the browser (see session.js). */
+function forwardUpstreamCookies(request, response) {
+  for (const cookie of takeUpstreamCookies(request)) {
+    response.headers.append('Set-Cookie', cookie);
+  }
+  return response;
+}
+
+function identityPayload(config, session) {
   return {
-    'Access-Control-Allow-Origin': allowed,
-    'Access-Control-Allow-Methods': 'GET, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-    'Access-Control-Max-Age': '86400',
-    Vary: 'Origin',
+    ok: true,
+    authenticated: true,
+    user: {
+      username: session.username,
+      email: session.email,
+      name: session.name,
+      firstName: session.firstName,
+      lastName: session.lastName,
+      avatarUrl: session.avatarUrl,
+    },
+    authuser: session.authuser,
+    activeId: session.activeId,
+    accounts: session.accounts,
+    accountUrl: session.accountUrl,
+    accountsWebOrigin: session.accountsWebOrigin,
+    source: session.source,
+    signinUrl: signinBaseUrl(config),
   };
 }
 
-function json(body, status, origin) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders(origin) },
-  });
+async function metaPayload(env, config, session) {
+  const db = await Db.from(env);
+  const [counts, settings] = await Promise.all([
+    countNotes(db, session.username),
+    getSettings(db, session.username),
+  ]);
+  return {
+    authuser: session.authuser,
+    counts,
+    settings,
+    quota: {
+      usedBytes: counts.bytes,
+      quotaBytes: settings.quotaBytes,
+      remainingBytes: Math.max(settings.quotaBytes - counts.bytes, 0),
+    },
+  };
 }
 
-async function sha256Hex(text) {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-function bearerToken(request) {
-  const header = request.headers.get('Authorization') || '';
-  const match = /^Bearer ([^\s]+)$/i.exec(header);
-  return match ? match[1] : null;
-}
-
-/**
- * Verifies the caller's Bansify Account token with the Accounts provider.
- * Returns { user } on success or { error, status } on failure.
- */
-async function verifyAccountToken(request, env) {
-  const token = bearerToken(request);
-  if (!token) return { error: 'missing_token', status: 401 };
-
-  const authBase = (env.AUTH_HUB_URL || 'https://api.bansify.com').replace(/\/+$/, '');
-  const cacheKey = `acct:${await sha256Hex(token)}`;
-
-  if (env.VAULT) {
-    try {
-      const cached = await env.VAULT.get(cacheKey);
-      if (cached) return { user: JSON.parse(cached).user, cached: true };
-    } catch {
-      // A cache miss is never a failure; fall through to the provider.
-    }
+async function handleSession(request, env, config, url) {
+  const session = await requireSession(request, env, config);
+  const identity = identityPayload(config, session);
+  if (url.searchParams.get('meta') === '0') {
+    return json(identity);
   }
+  const meta = await metaPayload(env, config, session);
+  return json({ ...identity, meta: true, ...meta });
+}
 
-  let response;
-  try {
-    response = await fetch(`${authBase}/oauth/userinfo`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+async function handleSessionMeta(request, env, config) {
+  const session = await requireSession(request, env, config);
+  const meta = await metaPayload(env, config, session);
+  return json({ ok: true, authenticated: true, meta: true, ...meta });
+}
+
+async function handleNotes(request, env, config, url, path) {
+  const session = await requireSession(request, env, config);
+  const db = await Db.from(env);
+  const username = session.username;
+
+  // GET /api/notes — list with filter/search/pagination
+  if (path === '/api/notes' && request.method === 'GET') {
+    const { notes, nextCursor } = await listNotes(db, username, {
+      filter: url.searchParams.get('filter') || 'all',
+      q: (url.searchParams.get('q') || '').slice(0, 200),
+      limit: url.searchParams.get('limit') || 100,
+      before: url.searchParams.get('before') || null,
     });
-  } catch {
-    return { error: 'auth_unavailable', status: 503 };
-  }
-  if (response.status === 401 || response.status === 400) {
-    return { error: 'invalid_token', status: 401 };
-  }
-  if (!response.ok) return { error: 'auth_unavailable', status: 503 };
-
-  const info = await response.json().catch(() => null);
-  if (!info || typeof info.sub !== 'string' || !info.sub) {
-    return { error: 'invalid_token', status: 401 };
-  }
-  if (info.client_id && info.client_id !== CLIENT_ID) {
-    return { error: 'wrong_client', status: 403 };
-  }
-  const scopes = String(info.scope || '').split(/\s+/).filter(Boolean);
-  if (!scopes.includes(REQUIRED_SCOPE)) {
-    return { error: 'missing_scope', status: 403 };
+    return json({ ok: true, notes, nextCursor });
   }
 
-  const user = info.sub.toLowerCase();
-  if (env.VAULT) {
-    try {
-      await env.VAULT.put(cacheKey, JSON.stringify({ user }), {
-        expirationTtl: VERIFY_CACHE_SECONDS,
-      });
-    } catch {
-      // Caching is best-effort only.
+  // POST /api/notes — create
+  if (path === '/api/notes' && request.method === 'POST') {
+    assertSafeWrite(request, config);
+    const body = await readJson(request, config.maxNoteBytes);
+    const note = validateNote(body?.note ?? body);
+    await upsertNote(db, username, note);
+    return json({ ok: true, note: await getNote(db, username, note.id) }, 201);
+  }
+
+  // POST /api/notes/batch
+  if (path === '/api/notes/batch' && request.method === 'POST') {
+    assertSafeWrite(request, config);
+    const body = await readJson(request, 64 * 1024);
+    const result = await batchNotes(db, username, Array.isArray(body?.ids) ? body.ids : [], body?.action);
+    return json({ ok: true, ...result });
+  }
+
+  // DELETE /api/notes/trash — empty trash
+  if (path === '/api/notes/trash' && request.method === 'DELETE') {
+    assertSafeWrite(request, config);
+    const deleted = await emptyTrash(db, username);
+    return json({ ok: true, deleted });
+  }
+
+  const noteMatch = /^\/api\/notes\/([^/]+)(\/restore)?$/.exec(path);
+  if (noteMatch) {
+    const id = decodeURIComponent(noteMatch[1]);
+    const isRestore = noteMatch[2] === '/restore';
+
+    if (request.method === 'GET' && !isRestore) {
+      const note = await getNote(db, username, id);
+      if (!note) throw new HttpError(404, 'note_not_found', 'Note not found.');
+      return json({ ok: true, note });
+    }
+
+    if (request.method === 'PATCH' && !isRestore) {
+      assertSafeWrite(request, config);
+      const existing = await getNote(db, username, id);
+      if (!existing) throw new HttpError(404, 'note_not_found', 'Note not found.');
+      const body = await readJson(request, config.maxNoteBytes);
+      const patch = body?.note ?? body ?? {};
+      const merged = validateNote({ ...existing, ...patch, id });
+      await upsertNote(db, username, merged);
+      return json({ ok: true, note: await getNote(db, username, id) });
+    }
+
+    if (request.method === 'DELETE' && !isRestore) {
+      assertSafeWrite(request, config);
+      const result = await deleteNote(db, username, id);
+      if (!result) throw new HttpError(404, 'note_not_found', 'Note not found.');
+      return json({ ok: true, ...result });
+    }
+
+    if (request.method === 'POST' && isRestore) {
+      assertSafeWrite(request, config);
+      const ok = await restoreNote(db, username, id);
+      if (!ok) throw new HttpError(404, 'note_not_found', 'Note not found.');
+      return json({ ok: true, note: await getNote(db, username, id) });
     }
   }
-  return { user };
+
+  throw new HttpError(404, 'not_found', 'Route not found.');
+}
+
+async function handleSettings(request, env, config) {
+  const session = await requireSession(request, env, config);
+  const db = await Db.from(env);
+
+  if (request.method === 'GET') {
+    const settings = await getSettings(db, session.username);
+    const counts = await countNotes(db, session.username);
+    return json({
+      ok: true,
+      settings,
+      quota: {
+        usedBytes: counts.bytes,
+        quotaBytes: settings.quotaBytes,
+        remainingBytes: Math.max(settings.quotaBytes - counts.bytes, 0),
+      },
+    });
+  }
+
+  if (request.method === 'PATCH') {
+    assertSafeWrite(request, config);
+    const body = await readJson(request, 16 * 1024);
+    const settings = await updateSettings(db, session.username, body || {});
+    return json({ ok: true, settings });
+  }
+
+  throw new HttpError(405, 'method_not_allowed', 'Method not allowed.');
+}
+
+async function handleSync(request, env, config, url, path) {
+  const session = await requireSession(request, env, config);
+  const db = await Db.from(env);
+
+  if (path === '/api/sync/push' && request.method === 'POST') {
+    assertSafeWrite(request, config);
+    const body = await readJson(request, config.maxVaultBytes);
+    const result = await syncPush(db, session.username, body || {});
+    return json({ ok: true, ...result });
+  }
+
+  if (path === '/api/sync/pull' && request.method === 'GET') {
+    const result = await syncPull(
+      db,
+      session.username,
+      url.searchParams.get('since') || null,
+      url.searchParams.get('limit') || 200,
+    );
+    return json({ ok: true, ...result });
+  }
+
+  throw new HttpError(404, 'not_found', 'Route not found.');
+}
+
+// ---------------------------------------------------------------------------
+// Legacy whole-vault endpoints (compat shim for older app versions).
+// Backed by the per-note table, so old and new clients share one truth.
+// ---------------------------------------------------------------------------
+
+async function handleVault(request, env, config) {
+  const session = await requireSession(request, env, config);
+  const db = await Db.from(env);
+  const username = session.username;
+
+  if (request.method === 'GET') {
+    // Include trashed/archived too: the vault is the whole truth, not a view.
+    const all = await db.all(
+      'SELECT * FROM notes WHERE username = ? AND deleted = 0 ORDER BY updated_at DESC',
+      username,
+    );
+    const updatedAt = all.length > 0 ? all[0].updated_at : null;
+    return json({ ok: true, user: username, updatedAt, vault: { notes: all.map(rowToNote) } });
+  }
+
+  if (request.method === 'PUT') {
+    assertSafeWrite(request, config);
+    const raw = await request.text();
+    if (raw.length > config.maxVaultBytes) {
+      throw new HttpError(413, 'vault_too_large', 'Vault is too large.', { limit: config.maxVaultBytes });
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new HttpError(400, 'invalid_json', 'Request body is not valid JSON.');
+    }
+    if (!parsed || !Array.isArray(parsed.notes)) {
+      throw new HttpError(400, 'invalid_vault', 'Expected { notes: [] }.');
+    }
+    let written = 0;
+    for (const rawNote of parsed.notes.slice(0, 1000)) {
+      const note = validateNote(rawNote);
+      if (await upsertNote(db, username, note)) written += 1;
+    }
+    const cursorRow = await db.first('SELECT MAX(updated_at) AS cursor FROM notes WHERE username = ?', username);
+    return json({ ok: true, user: username, updatedAt: cursorRow?.cursor ?? null, notes: written });
+  }
+
+  if (request.method === 'DELETE') {
+    assertSafeWrite(request, config);
+    const nowIso = new Date().toISOString();
+    const res = await db.run(
+      'UPDATE notes SET deleted = 1, trashed = 0, updated_at = ? WHERE username = ? AND deleted = 0',
+      nowIso,
+      username,
+    );
+    return json({ ok: true, user: username, deleted: res.meta?.changes ?? 0 });
+  }
+
+  throw new HttpError(405, 'method_not_allowed', 'Method not allowed.');
 }
 
 export default {
   async fetch(request, env) {
+    const config = readConfig(env);
     const url = new URL(request.url);
-    const origin = request.headers.get('Origin') || '';
     const path = url.pathname.replace(/\/+$/, '') || '/';
 
-    if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: corsHeaders(origin) });
-    }
-
-    if (path === '/' || path === '/health') {
-      let db = 'unknown';
-      try {
-        const row = await env.DB.prepare('SELECT 1 AS ok').first();
-        db = row && row.ok === 1 ? 'ok' : 'unexpected';
-      } catch (err) {
-        db = `error: ${err.message}`;
+    try {
+      if (request.method === 'OPTIONS') {
+        return withCors(new Response(null, { status: 204 }), request, config);
       }
-      return json(
-        {
-          ok: db === 'ok',
-          service: 'bansify-notes',
-          version: '0.3.0',
-          storage: 'd1:notes/vaults',
-          db,
-          auth: 'bansify-account-oauth-pkce',
-          client_id: CLIENT_ID,
-          time: new Date().toISOString(),
-        },
-        db === 'ok' ? 200 : 503,
-        origin,
-      );
-    }
 
-    if (path !== '/api/vault') {
-      return json({ ok: false, error: 'not_found' }, 404, origin);
-    }
-
-    const auth = await verifyAccountToken(request, env);
-    if (auth.error) {
-      return json({ ok: false, error: auth.error }, auth.status, origin);
-    }
-    const user = auth.user;
-
-    if (request.method === 'GET') {
-      const row = await env.DB.prepare(
-        'SELECT payload, updated_at FROM vaults WHERE user = ?',
-      )
-        .bind(user)
-        .first();
-      if (!row) return json({ ok: true, user, vault: null, updatedAt: null }, 200, origin);
-      return json(
-        { ok: true, user, updatedAt: row.updated_at, vault: JSON.parse(row.payload) },
-        200,
-        origin,
-      );
-    }
-
-    if (request.method === 'PUT') {
-      const raw = await request.text();
-      if (raw.length > MAX_BODY_BYTES) {
-        return json({ ok: false, error: 'vault_too_large', limit: MAX_BODY_BYTES }, 413, origin);
+      if (path === '/' || path === '/health') {
+        let dbStatus = 'unknown';
+        let tables = 0;
+        try {
+          const row = await env.DB.prepare('SELECT 1 AS ok').first();
+          dbStatus = row && row.ok === 1 ? 'ok' : 'unexpected';
+          const count = await env.DB.prepare(
+            "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN ('notes', 'notes_settings', 'vaults')",
+          ).first();
+          tables = Number(count?.n || 0);
+        } catch (err) {
+          dbStatus = `error: ${err.message}`;
+        }
+        const ready = dbStatus === 'ok';
+        return withCors(
+          json(
+            {
+              ok: ready,
+              service: 'bansify-notes',
+              version: '0.4.0',
+              storage: 'd1:notes/notes',
+              db: dbStatus,
+              database: { bound: Boolean(env.DB), ready, tables },
+              configured: configStatus(env),
+              auth: 'bansify-account-cookie-or-oauth-pkce',
+              client_id: 'gothwad-notes',
+              time: new Date().toISOString(),
+            },
+            ready ? 200 : 503,
+          ),
+          request,
+          config,
+        );
       }
-      let parsed;
-      try {
-        parsed = JSON.parse(raw);
-      } catch {
-        return json({ ok: false, error: 'invalid_json' }, 400, origin);
-      }
-      if (!parsed || !Array.isArray(parsed.notes)) {
-        return json({ ok: false, error: 'invalid_vault', expected: '{ notes: [] }' }, 400, origin);
-      }
-      const updatedAt = new Date().toISOString();
-      const payload = JSON.stringify(parsed);
-      await env.DB.prepare(
-        `INSERT INTO vaults (user, payload, updated_at) VALUES (?, ?, ?)
-         ON CONFLICT(user) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at`,
-      )
-        .bind(user, payload, updatedAt)
-        .run();
-      return json({ ok: true, user, updatedAt, notes: parsed.notes.length }, 200, origin);
-    }
 
-    if (request.method === 'DELETE') {
-      const res = await env.DB.prepare('DELETE FROM vaults WHERE user = ?').bind(user).run();
-      return json({ ok: true, user, deleted: res.meta ? res.meta.changes : 0 }, 200, origin);
-    }
+      let response;
+      if (path === '/api/session') {
+        response = await handleSession(request, env, config, url);
+      } else if (path === '/api/session/meta') {
+        response = await handleSessionMeta(request, env, config);
+      } else if (path === '/api/settings') {
+        response = await handleSettings(request, env, config);
+      } else if (path === '/api/sync/push' || path === '/api/sync/pull') {
+        response = await handleSync(request, env, config, url, path);
+      } else if (path === '/api/vault') {
+        response = await handleVault(request, env, config);
+      } else if (path === '/api/notes' || path.startsWith('/api/notes/')) {
+        response = await handleNotes(request, env, config, url, path);
+      } else {
+        throw new HttpError(404, 'not_found', 'Route not found.');
+      }
 
-    return json({ ok: false, error: 'method_not_allowed' }, 405, origin);
+      // Retention: purge tombstones past the window (best-effort, never blocks).
+      if (response.ok && request.method !== 'GET') {
+        try {
+          const session = await resolveSession(request, env, config).catch(() => null);
+          if (session) {
+            const db = await Db.from(env);
+            const settings = await getSettings(db, session.username);
+            await purgeTombstones(db, session.username, settings.retentionDays);
+          }
+        } catch {
+          // Retention is best-effort only.
+        }
+      }
+
+      return forwardUpstreamCookies(request, withCors(response, request, config));
+    } catch (err) {
+      return withCors(errorResponse(err, config), request, config);
+    }
   },
 };
