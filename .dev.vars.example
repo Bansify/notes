@@ -1,0 +1,8 @@
+# Local-only Worker values. Copy to .dev.vars for `npm run worker:dev`.
+# NEVER commit .dev.vars — it is git-ignored. Production never reads it.
+#
+# Dev bypass: sign every local request in as this Accounts username, so the
+# app works without a real Accounts session. Honoured ONLY when
+# ENVIRONMENT=development (see worker/src/config.js). Never set in production.
+ENVIRONMENT=development
+DEV_AUTH_USERNAME=pawan

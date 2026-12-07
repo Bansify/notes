@@ -439,3 +439,36 @@ export const INITIAL_NOTES: Note[] = [
     updatedTimestamp: 1764240000000,
   },
 ];
+
+// ---------------------------------------------------------------------------
+// Demo-seed detection.
+//
+// INITIAL_NOTES are the signed-out demo experience. They must NEVER be
+// pushed into a real Bansify Account (a fresh device signing in would
+// otherwise upload the sample vault to D1). A note counts as an unmodified
+// seed only while it is byte-identical to the shipped seed: the moment the
+// user edits it (title, body, checklist, pin, archive, trash, timestamp all
+// change), it becomes a real note and syncs normally.
+// ---------------------------------------------------------------------------
+const SEED_INDEX = new Map<string, Note>(INITIAL_NOTES.map((n) => [n.id, n]));
+
+export function isUnmodifiedSeedNote(note: Note): boolean {
+  const seed = SEED_INDEX.get(note.id);
+  if (!seed) return false;
+  return (
+    seed.updatedTimestamp === note.updatedTimestamp &&
+    seed.title === note.title &&
+    seed.body === note.body &&
+    seed.category === note.category &&
+    seed.color === note.color &&
+    seed.icon === note.icon &&
+    seed.pinned === note.pinned &&
+    seed.archived === note.archived &&
+    seed.trashed === note.trashed &&
+    seed.locked === note.locked &&
+    seed.checklistTitle === note.checklistTitle &&
+    JSON.stringify(seed.checklist) === JSON.stringify(note.checklist) &&
+    JSON.stringify(seed.callouts) === JSON.stringify(note.callouts) &&
+    JSON.stringify(seed.tags) === JSON.stringify(note.tags)
+  );
+}

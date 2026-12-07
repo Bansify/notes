@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { ScallopedBadge } from './ScallopedBadge';
 import type { AccountUser } from '../services/oauth';
+import type { NotesSettings } from '../services/notesApi';
 
 export type SyncState = 'signed-out' | 'syncing' | 'synced' | 'offline' | 'error';
 
@@ -22,6 +23,12 @@ interface AccountModalProps {
   onSignIn: () => void;
   onSignOut: () => void;
   onSyncNow: () => void;
+  /** Browser-style sync preferences (null until the Worker answers). */
+  syncPrefs: NotesSettings | null;
+  quota: { usedBytes: number; quotaBytes: number; remainingBytes: number } | null;
+  onUpdateSyncPrefs: (patch: Partial<NotesSettings>) => void;
+  onImportNotes: (file: File) => void;
+  onEmptyTrash: () => void;
 }
 
 function initials(name: string | undefined): string {
@@ -53,6 +60,12 @@ const SYNC_COPY: Record<SyncState, { label: string; tone: string; icon: string }
   error: { label: 'Sync failed', tone: 'text-card-rose', icon: 'cloud_alert' },
 };
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export const AccountModal: React.FC<AccountModalProps> = ({
   isOpen,
   onClose,
@@ -70,12 +83,21 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   onSignIn,
   onSignOut,
   onSyncNow,
+  syncPrefs,
+  quota,
+  onUpdateSyncPrefs,
+  onImportNotes,
+  onEmptyTrash,
 }) => {
+  const importRef = useRef<HTMLInputElement>(null);
   if (!isOpen) return null;
 
   const sync = SYNC_COPY[syncState];
   const displayName = account?.name || account?.username || 'Bansify Account';
   const displayEmail = account?.email || account?.username || 'Not signed in';
+  const quotaPct = quota && quota.quotaBytes > 0
+    ? Math.min(100, Math.round((quota.usedBytes / quota.quotaBytes) * 100))
+    : 0;
 
   return (
     <div
@@ -198,6 +220,94 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             {syncError && (
               <p className="font-mono text-[11px] text-card-rose leading-relaxed">{syncError}</p>
             )}
+
+            {/* Browser-style sync preferences */}
+            {account && syncPrefs && (
+              <div className="flex flex-col gap-2.5 border-t border-light-outline-variant/40 dark:border-dark-outline-variant/40 pt-3">
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <span className="flex items-center gap-2.5">
+                    <span className="w-8 h-8 rounded-xl bg-card-blue text-on-card-blue flex items-center justify-center">
+                      <span className="material-symbols-outlined icon-sm">cloud_sync</span>
+                    </span>
+                    <span>
+                      <span className="block font-label text-xs font-semibold">Sync notes</span>
+                      <span className="block font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        Push + pull across devices
+                      </span>
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={syncPrefs.syncEnabled}
+                    onChange={(e) => onUpdateSyncPrefs({ syncEnabled: e.target.checked })}
+                    className="w-5 h-5 accent-[#4B46C8] cursor-pointer"
+                    aria-label="Sync notes"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <span className="flex items-center gap-2.5">
+                    <span className="w-8 h-8 rounded-xl bg-card-purple text-on-card-purple flex items-center justify-center">
+                      <span className="material-symbols-outlined icon-sm">autorenew</span>
+                    </span>
+                    <span>
+                      <span className="block font-label text-xs font-semibold">Auto-sync</span>
+                      <span className="block font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        Sync a moment after you type
+                      </span>
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={syncPrefs.autoSync}
+                    onChange={(e) => onUpdateSyncPrefs({ autoSync: e.target.checked })}
+                    className="w-5 h-5 accent-[#4B46C8] cursor-pointer"
+                    aria-label="Auto-sync"
+                  />
+                </label>
+
+                <div className="flex items-center justify-between gap-3">
+                  <span className="flex items-center gap-2.5">
+                    <span className="w-8 h-8 rounded-xl bg-card-peach text-on-card-peach flex items-center justify-center">
+                      <span className="material-symbols-outlined icon-sm">history</span>
+                    </span>
+                    <span>
+                      <span className="block font-label text-xs font-semibold">Trash retention</span>
+                      <span className="block font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        Deleted notes are kept this long
+                      </span>
+                    </span>
+                  </span>
+                  <select
+                    value={syncPrefs.retentionDays}
+                    onChange={(e) => onUpdateSyncPrefs({ retentionDays: Number(e.target.value) })}
+                    className="px-2 py-1.5 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-highest font-label text-[11px] font-semibold cursor-pointer"
+                    aria-label="Trash retention"
+                  >
+                    <option value={7}>7 days</option>
+                    <option value={30}>30 days</option>
+                    <option value={90}>90 days</option>
+                  </select>
+                </div>
+
+                {quota && (
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-label text-xs font-semibold">Storage</span>
+                      <span className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        {formatBytes(quota.usedBytes)} of {formatBytes(quota.quotaBytes)}
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-highest overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-card-mint transition-all"
+                        style={{ width: `${quotaPct}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Actions */}
@@ -264,20 +374,64 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                onResetSampleNotes();
-                onClose();
-              }}
+              onClick={() => importRef.current?.click()}
               className="w-full px-4 py-3 rounded-2xl bg-light-surface-container dark:bg-dark-surface-container-high hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-highest flex items-center justify-between transition-colors cursor-pointer"
             >
               <div className="flex items-center gap-2.5">
-                <span className="material-symbols-outlined icon-md text-card-peach">restart_alt</span>
-                <span className="font-label text-sm font-medium">Restore Default Bansify Notes</span>
+                <span className="material-symbols-outlined icon-md text-card-mint">upload</span>
+                <span className="font-label text-sm font-medium">Import Vault Backup (.json)</span>
               </div>
               <span className="material-symbols-outlined icon-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
                 chevron_right
               </span>
             </button>
+            <input
+              ref={importRef}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              aria-label="Import vault backup"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) onImportNotes(file);
+                e.target.value = '';
+              }}
+            />
+
+            {account && (
+              <button
+                type="button"
+                onClick={onEmptyTrash}
+                className="w-full px-4 py-3 rounded-2xl bg-light-surface-container dark:bg-dark-surface-container-high hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-highest flex items-center justify-between transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5">
+                  <span className="material-symbols-outlined icon-md text-card-rose">delete_sweep</span>
+                  <span className="font-label text-sm font-medium">Empty Trash (permanent)</span>
+                </div>
+                <span className="material-symbols-outlined icon-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  chevron_right
+                </span>
+              </button>
+            )}
+
+            {!account && (
+              <button
+                type="button"
+                onClick={() => {
+                  onResetSampleNotes();
+                  onClose();
+                }}
+                className="w-full px-4 py-3 rounded-2xl bg-light-surface-container dark:bg-dark-surface-container-high hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-highest flex items-center justify-between transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5">
+                  <span className="material-symbols-outlined icon-md text-card-peach">restart_alt</span>
+                  <span className="font-label text-sm font-medium">Restore Default Bansify Notes</span>
+                </div>
+                <span className="material-symbols-outlined icon-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  chevron_right
+                </span>
+              </button>
+            )}
           </div>
         </div>
       </div>

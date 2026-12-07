@@ -15,6 +15,7 @@ import {
   INITIAL_NOTES,
   Note,
   NoteCategory,
+  isUnmodifiedSeedNote,
 } from './types';
 import type { SyncState } from './components/AccountModal';
 import {
@@ -26,7 +27,18 @@ import {
   signOut as signOutOfAccount,
   startSignIn,
 } from './services/oauth';
-import { NotesApiError, pullVault, pushVault } from './services/notesApi';
+import {
+  NotesApiError,
+  emptyTrash as emptyTrashRemote,
+  getSessionMeta,
+  getSettings,
+  updateSettings as updateSettingsRemote,
+  type NotesSettings,
+  type SessionInfo,
+} from './services/notesApi';
+import { requestIdentity } from './services/sessionClient';
+import { applyPlan, queuePending, syncNow, type SyncSummary } from './services/sync';
+import { loadAccountWidget } from './services/accountWidget';
 
 type FilterTab =
   | 'All'
@@ -44,22 +56,15 @@ const STORAGE_KEY = 'bansify_notes_vault_v1';
 const THEME_STORAGE_KEY = 'bansify_notes_theme_v1';
 const PUSH_DEBOUNCE_MS = 1200;
 
-/**
- * Local-first merge: every note from both sides survives, and a note edited in
- * two places keeps the version with the newer `updatedTimestamp`.
- */
-function mergeNotes(local: Note[], remote: Note[]): Note[] {
-  const byId = new Map<string, Note>();
-  for (const note of remote) byId.set(note.id, note);
-  for (const note of local) {
-    const existing = byId.get(note.id);
-    if (!existing || (note.updatedTimestamp || 0) >= (existing.updatedTimestamp || 0)) {
-      byId.set(note.id, note);
-    }
-  }
-  return [...byId.values()].sort(
-    (a, b) => (b.updatedTimestamp || 0) - (a.updatedTimestamp || 0)
-  );
+/** Maps the Worker's session identity onto the avatar/account shape. */
+function toAccountUser(session: SessionInfo): AccountUser {
+  return {
+    sub: session.user.username,
+    username: session.user.username,
+    name: session.user.name || undefined,
+    email: session.user.email,
+    picture: session.user.avatarUrl,
+  };
 }
 
 function accountInitials(name: string | undefined): string {
@@ -105,12 +110,20 @@ export default function App() {
   const [isAccountModalOpen, setIsAccountModalOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [account, setAccount] = useState<AccountUser | null>(null);
+  const [sessionInfo, setSessionInfo] = useState<SessionInfo | null>(null);
   const [syncState, setSyncState] = useState<SyncState>('signed-out');
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [isOffline, setIsOffline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+  const [syncPrefs, setSyncPrefs] = useState<NotesSettings | null>(null);
+  const [quota, setQuota] = useState<{ usedBytes: number; quotaBytes: number; remainingBytes: number } | null>(null);
   const hydratedRef = useRef(false);
   const notesRef = useRef<Note[]>(notes);
   notesRef.current = notes;
+  const syncPrefsRef = useRef<NotesSettings | null>(null);
+  syncPrefsRef.current = syncPrefs;
 
   useEffect(() => {
     try {
@@ -145,15 +158,48 @@ export default function App() {
   }, [toastMessage]);
 
   // ---------------------------------------------------------------------------
-  // Bansify Account session + vault sync
+  // Bansify Account session + two-way sync (Mail identity-first, Browser sync)
   // ---------------------------------------------------------------------------
-  const syncErrorState = (err: unknown): SyncState =>
-    err instanceof NotesApiError && err.status === 401 ? 'signed-out' : 'error';
+  const syncErrorState = (err: unknown): SyncState => {
+    if (!navigator.onLine) return 'offline';
+    return err instanceof NotesApiError && err.status === 401 ? 'signed-out' : 'error';
+  };
+
+  const runSync = useCallback(async (snapshot: Note[]): Promise<SyncSummary | void> => {
+    const prefs = syncPrefsRef.current;
+    if (prefs && prefs.syncEnabled === false) return;
+    setSyncState('syncing');
+    try {
+      const { summary, plan } = await syncNow(snapshot);
+      setNotes((prev) => {
+        const merged = applyPlan(prev, plan);
+        // Once anything has actually moved between this device and the
+        // account, the demo seeds are no longer needed: the account is the
+        // source of truth now. Seeds never uploaded (see sync.ts), so this
+        // only touches local rows.
+        if (summary.pushed > 0 || plan.toUpsert.length > 0 || plan.toDelete.length > 0) {
+          return merged.filter((n) => !isUnmodifiedSeedNote(n));
+        }
+        return merged;
+      });
+      setLastSyncedAt(new Date().toISOString());
+      setSyncState(navigator.onLine ? 'synced' : 'offline');
+      setSyncError(null);
+      return summary;
+    } catch (err) {
+      setSyncState(syncErrorState(err));
+      setSyncError(err instanceof Error ? err.message : 'Sync failed');
+      // Deliberately NOT queueing the snapshot: sync pushes full state, so
+      // failed syncs lose nothing. Only permanent deletes belong in the
+      // tombstone queue (see handleDeleteNote).
+      throw err;
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
 
-    const restore = async (): Promise<AccountUser | null> => {
+    const restoreViaUserinfo = async (): Promise<AccountUser | null> => {
       const token = await getAccessToken();
       if (!token) return null;
       try {
@@ -170,7 +216,27 @@ export default function App() {
           // Drop ?code&state so a reload cannot replay a spent code.
           window.history.replaceState({}, '', window.location.pathname);
         }
-        const user = fromCallback || (hasStoredSession() ? await restore() : null);
+
+        // Identity-first (Mail rule): one Worker session call, no DB work.
+        // Works for both the cookie session and the OAuth bearer token.
+        let session: SessionInfo | null = null;
+        try {
+          const shared = requestIdentity();
+          session = await shared.promise;
+          shared.release();
+        } catch {
+          session = null;
+        }
+        if (cancelled) return;
+
+        let user: AccountUser | null = null;
+        if (session) {
+          user = toAccountUser(session);
+        } else if (fromCallback) {
+          user = fromCallback;
+        } else if (hasStoredSession()) {
+          user = await restoreViaUserinfo();
+        }
         if (cancelled) return;
 
         if (!user) {
@@ -180,24 +246,33 @@ export default function App() {
         }
 
         setAccount(user);
+        setSessionInfo(session);
         if (fromCallback) {
           showToast(`Signed in as ${user.name || user.username || 'Bansify Account'}`);
         }
 
+        // Deferred half: counts, quota and sync prefs (non-blocking, like Mail).
+        try {
+          const meta = await getSessionMeta();
+          if (cancelled) return;
+          setSyncPrefs(meta.settings);
+          setQuota(meta.quota);
+        } catch {
+          try {
+            const settings = await getSettings();
+            if (cancelled) return;
+            setSyncPrefs(settings.settings);
+            setQuota(settings.quota);
+          } catch {
+            // Settings stay local defaults until the Worker answers.
+          }
+        }
+
         setSyncState('syncing');
         try {
-          const remote = await pullVault();
-          if (cancelled) return;
-          if (remote && remote.notes.length) {
-            setNotes((prev) => mergeNotes(prev, remote.notes));
-          }
-          setLastSyncedAt(remote?.updatedAt ?? new Date().toISOString());
-          setSyncState('synced');
-          setSyncError(null);
-        } catch (err) {
-          if (cancelled) return;
-          setSyncState(syncErrorState(err));
-          setSyncError(err instanceof Error ? err.message : 'Sync failed');
+          await runSync(notesRef.current);
+        } catch {
+          // runSync already recorded the error state.
         } finally {
           hydratedRef.current = true;
         }
@@ -213,25 +288,27 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [runSync]);
 
-  // Debounced push: local edits land in D1 a moment after typing stops.
+  // Debounced auto-sync: local edits land in D1 a moment after typing stops.
+  // Respects the Browser-style prefs (sync on/off, auto-sync on/off).
   useEffect(() => {
     if (!account || !hydratedRef.current) return;
+    const prefs = syncPrefsRef.current;
+    if (prefs && (prefs.syncEnabled === false || prefs.autoSync === false)) return;
+    if (!navigator.onLine) {
+      setSyncState('offline');
+      return;
+    }
     let cancelled = false;
     setSyncState('syncing');
 
     const timer = window.setTimeout(async () => {
       try {
-        const updatedAt = await pushVault(notes);
+        await runSync(notesRef.current);
         if (cancelled) return;
-        setLastSyncedAt(updatedAt ?? new Date().toISOString());
-        setSyncState('synced');
-        setSyncError(null);
-      } catch (err) {
+      } catch {
         if (cancelled) return;
-        setSyncState(syncErrorState(err));
-        setSyncError(err instanceof Error ? err.message : 'Sync failed');
       }
     }, PUSH_DEBOUNCE_MS);
 
@@ -239,7 +316,27 @@ export default function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [notes, account]);
+  }, [notes, account, runSync]);
+
+  // Offline/online: show the offline state, flush the queue when back.
+  useEffect(() => {
+    const onOffline = () => {
+      setIsOffline(true);
+      setSyncState((prev) => (prev === 'signed-out' ? prev : 'offline'));
+    };
+    const onOnline = () => {
+      setIsOffline(false);
+      if (account && hydratedRef.current) {
+        void runSync(notesRef.current).catch(() => undefined);
+      }
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [account, runSync]);
 
   const handleSignIn = useCallback(() => {
     void startSignIn(window.location.pathname + window.location.hash);
@@ -248,6 +345,9 @@ export default function App() {
   const handleSignOut = useCallback(async () => {
     await signOutOfAccount();
     setAccount(null);
+    setSessionInfo(null);
+    setSyncPrefs(null);
+    setQuota(null);
     setSyncState('signed-out');
     setLastSyncedAt(null);
     setSyncError(null);
@@ -256,18 +356,94 @@ export default function App() {
 
   const handleSyncNow = useCallback(async () => {
     if (!account) return;
-    setSyncState('syncing');
     try {
-      const updatedAt = await pushVault(notesRef.current);
-      setLastSyncedAt(updatedAt ?? new Date().toISOString());
-      setSyncState('synced');
-      setSyncError(null);
+      await runSync(notesRef.current);
       showToast('Vault synced to your Bansify Account');
-    } catch (err) {
-      setSyncState(syncErrorState(err));
-      setSyncError(err instanceof Error ? err.message : 'Sync failed');
+    } catch {
+      showToast('Sync failed — will retry when online');
     }
-  }, [account]);
+  }, [account, runSync]);
+
+  const handleUpdateSyncPrefs = useCallback(
+    async (patch: Partial<NotesSettings>) => {
+      setSyncPrefs((prev) => (prev ? { ...prev, ...patch } : prev));
+      try {
+        const updated = await updateSettingsRemote(patch);
+        setSyncPrefs(updated);
+        showToast('Sync preferences saved');
+      } catch (err) {
+        setSyncError(err instanceof Error ? err.message : 'Could not save preferences');
+      }
+    },
+    []
+  );
+
+  const handleImportNotes = useCallback(
+    (file: File) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result || '[]'));
+          const incoming: Note[] = Array.isArray(parsed) ? parsed : parsed.notes;
+          if (!Array.isArray(incoming) || incoming.length === 0) {
+            showToast('No notes found in that file');
+            return;
+          }
+          setNotes((prev) => {
+            const byId = new Map(prev.map((n) => [n.id, n]));
+            let added = 0;
+            for (const note of incoming) {
+              if (!note || typeof note.id !== 'string') continue;
+              const existing = byId.get(note.id);
+              if (!existing || (note.updatedTimestamp || 0) > (existing.updatedTimestamp || 0)) {
+                byId.set(note.id, note);
+                added += 1;
+              }
+            }
+            showToast(`Imported ${added} note${added === 1 ? '' : 's'}`);
+            return [...byId.values()].sort((a, b) => (b.updatedTimestamp || 0) - (a.updatedTimestamp || 0));
+          });
+        } catch {
+          showToast('Import failed — not a valid Notes backup');
+        }
+      };
+      reader.readAsText(file);
+    },
+    []
+  );
+
+  const handleEmptyTrash = useCallback(async () => {
+    try {
+      const deleted = await emptyTrashRemote();
+      setNotes((prev) => prev.filter((n) => !n.trashed));
+      showToast(deleted > 0 ? `Emptied Trash (${deleted} deleted)` : 'Trash is already empty');
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : 'Could not empty Trash');
+    }
+  }, []);
+
+  const handleOpenAccount = useCallback(async () => {
+    // Prefer the shared Accounts-hosted menu (like Mail); fall back to the
+    // local sheet when the widget cannot load.
+    if (sessionInfo?.accountsWebOrigin) {
+      const widget = await loadAccountWidget(sessionInfo.accountsWebOrigin);
+      if (widget) {
+        widget.open({
+          user: {
+            username: sessionInfo.user.username,
+            email: sessionInfo.user.email,
+            name: sessionInfo.user.name,
+            avatarUrl: sessionInfo.user.avatarUrl,
+          },
+          accounts: sessionInfo.accounts,
+          authuser: sessionInfo.authuser,
+          accountUrl: sessionInfo.accountUrl,
+        });
+        return;
+      }
+    }
+    setIsAccountModalOpen(true);
+  }, [sessionInfo]);
 
   const activeNotes = useMemo(
     () => notes.filter((n) => !n.trashed && !n.archived),
@@ -430,6 +606,9 @@ export default function App() {
     if (target.trashed) {
       const remaining = notes.filter((n) => n.id !== noteId);
       setNotes(remaining);
+      // The local row is gone for good — queue the tombstone so the server
+      // (and every other device) removes it on the next successful sync.
+      queuePending([noteId]);
       if (remaining.length > 0) {
         setSelectedNoteId(remaining[0].id);
       }
@@ -605,7 +784,7 @@ export default function App() {
                 {/* Bansify Account scalloped avatar */}
                 <button
                   type="button"
-                  onClick={() => setIsAccountModalOpen(true)}
+                  onClick={() => void handleOpenAccount()}
                   aria-label={account ? `${account.name || account.username} account` : 'Bansify Account'}
                   title={
                     account
@@ -911,6 +1090,17 @@ export default function App() {
         onSaveVoiceMemo={handleSaveVoiceMemo}
       />
 
+      {/* Offline banner (Mail-style: never claim a number we cannot back up) */}
+      {isOffline && (
+        <div
+          role="status"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-card-peach text-on-card-peach font-label text-xs font-semibold shadow-xl flex items-center gap-2 animate-fade-in"
+        >
+          <span className="material-symbols-outlined text-[16px]">wifi_off</span>
+          <span>Offline — notes save on this device and sync when you reconnect</span>
+        </div>
+      )}
+
       {/* Account & Vault Settings Modal */}
       <AccountModal
         isOpen={isAccountModalOpen}
@@ -929,6 +1119,11 @@ export default function App() {
         onSignIn={handleSignIn}
         onSignOut={handleSignOut}
         onSyncNow={handleSyncNow}
+        syncPrefs={syncPrefs}
+        quota={quota}
+        onUpdateSyncPrefs={handleUpdateSyncPrefs}
+        onImportNotes={handleImportNotes}
+        onEmptyTrash={handleEmptyTrash}
       />
 
       {/* Tactile Toast Feedback Banner */}

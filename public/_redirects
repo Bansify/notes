@@ -1,0 +1,7 @@
+# Bansify Notes — Cloudflare Pages routing.
+# The app is a single-page app: deep links fall back to the shell, exactly
+# like Mail. /api/* and /oauth/* are never swallowed by the shell — /api is
+# served by the Notes Worker route and /oauth/callback is a static page.
+/oauth/callback/*  /oauth/callback/index.html  200
+/api/*  /api/:splat  200
+/*  /index.html  200
