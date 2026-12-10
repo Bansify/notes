@@ -221,12 +221,9 @@ export default function App() {
     }
   }, [isSplitView]);
 
-  // Support Bansify Browser embed mode (?embed=1).
+  // Ensure the full header and sidebar always render even when embedded.
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('embed') === '1') {
-      document.documentElement.dataset.embed = 'true';
-    }
+    delete document.documentElement.dataset.embed;
   }, []);
 
   const showToast = useCallback((msg: string) => setToastMessage(msg), []);
@@ -1174,7 +1171,7 @@ export default function App() {
     <div className="flex h-[100dvh] w-full flex-col bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface transition-colors duration-150">
       <div className="flex flex-1 min-h-0">
         {/* Desktop Collapsible Sidebar (md+) */}
-        <div className="hidden md:block shrink-0" data-browser-chrome>
+        <div className="hidden md:block shrink-0">
           {renderSidebar('desktop')}
         </div>
 
@@ -1198,7 +1195,6 @@ export default function App() {
           {/* Mobile Search Header (hidden inside editor & settings, exact MailShell pattern) */}
           {!selectedNote && !isSettingsOpen && (
             <div
-              data-browser-chrome
               className="relative z-10 flex md:hidden items-center gap-2 px-4 pt-3 pb-1.5 shrink-0"
             >
               <button
@@ -1252,7 +1248,6 @@ export default function App() {
           {/* Desktop Header Bar (hidden inside Settings) */}
           {!isSettingsOpen && (
             <div
-              data-browser-chrome
               className="relative z-10 hidden md:flex items-center justify-between gap-3 px-6 pt-3 pb-2 shrink-0"
             >
               <div className="flex-1 min-w-0 max-w-xl flex items-center gap-2.5 h-11 px-4 rounded-full bg-light-surface-container dark:bg-dark-surface-container focus-within:ring-2 focus-within:ring-light-primary dark:focus-within:ring-dark-primary transition-shadow">
