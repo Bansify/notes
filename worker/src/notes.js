@@ -1,7 +1,7 @@
 // =============================================================================
 // Notes storage: one D1 row per note, scoped to the signed-in username.
 //
-// The browser never picks the user id — every query is scoped to the username
+// The browser never picks the user id - every query is scoped to the username
 // the Accounts session resolved. The frontend Note shape (src/types.ts) maps
 // 1:1 onto the row; JSON columns hold the arrays/objects, `updated_at` is the
 // ISO form of the note's `updatedTimestamp` and doubles as the sync cursor.

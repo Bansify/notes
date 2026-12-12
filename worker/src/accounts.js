@@ -2,7 +2,7 @@
 // Multi-account switcher proxy (mirrors Bansify Mail worker/src/accounts.ts).
 //
 // Accounts owns the browser's signed-in slots (`a`..`f`) and active pointer.
-// Notes never stores credentials — it forwards the browser's cookies + tab
+// Notes never stores credentials - it forwards the browser's cookies + tab
 // selector (`X-Gothwad-Authuser` / `X-Bansify-Authuser`), preserves rotated
 // Set-Cookie headers, and returns the normalised account list.
 // =============================================================================

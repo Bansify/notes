@@ -8,11 +8,11 @@
 // Rules:
 //   * Last-write-wins per note on `updated_at` (server clock). A stale push
 //     never overwrites a newer server row, and a stale pull never resurrects
-//     a tombstone — `deleted = 1` rows sync like any other row until the
+//     a tombstone - `deleted = 1` rows sync like any other row until the
 //     retention purge removes them.
 //   * The cursor is the max `updated_at` seen. It is an ISO string, so it
 //     sorts lexicographically and survives JSON round-trips.
-//   * History is never synced — Notes has no history, only notes. Same
+//   * History is never synced - Notes has no history, only notes. Same
 //     "only what the product allows leaves the device" discipline as Browser.
 // =============================================================================
 

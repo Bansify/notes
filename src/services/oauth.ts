@@ -1,5 +1,5 @@
 // =============================================================================
-// Bansify Account sign-in for Notes — OAuth 2.0 + PKCE (S256).
+// Bansify Account sign-in for Notes - OAuth 2.0 + PKCE (S256).
 //
 // Mirrors how the rest of the ecosystem signs in: the browser holds a public
 // client (no secret), the Accounts provider issues short-lived access tokens,
@@ -63,7 +63,7 @@ function base64Url(bytes: ArrayBuffer): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-/** S256: base64url(sha256(verifier)) — 43 chars, exactly what Accounts accepts. */
+/** S256: base64url(sha256(verifier)) - 43 chars, exactly what Accounts accepts. */
 async function codeChallenge(verifier: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
   return base64Url(digest);

@@ -1,5 +1,5 @@
 // =============================================================================
-// Notes sync engine — two-way, local-first, Browser-style.
+// Notes sync engine - two-way, local-first, Browser-style.
 //
 // The vault stays in localStorage (the source of truth on this device). When
 // signed in, the engine pushes the full local state and pulls what changed
@@ -104,7 +104,7 @@ export function setCursor(cursor: string): void {
   }
 }
 
-/** Ids of notes permanently deleted on this device — sent as push tombstones. */
+/** Ids of notes permanently deleted on this device - sent as push tombstones. */
 export function queuePending(ids: string[]): void {
   try {
     const current = new Set(JSON.parse(localStorage.getItem(PENDING_KEY) || '[]') as string[]);
@@ -115,7 +115,7 @@ export function queuePending(ids: string[]): void {
   }
 }
 
-/** Reads the queue WITHOUT removing it — clearPending() runs only after a successful push. */
+/** Reads the queue WITHOUT removing it - clearPending() runs only after a successful push. */
 export function readPending(): string[] {
   try {
     const raw = localStorage.getItem(PENDING_KEY);
@@ -157,7 +157,7 @@ export async function syncNow(localNotes: Note[]): Promise<{ summary: SyncSummar
   const pushable = localNotes.filter((n) => !isUnmodifiedSeedNote(n));
 
   // A fresh device with only untouched seeds and no tombstones has nothing to
-  // push — skip the call instead of failing on the server's 400.
+  // push - skip the call instead of failing on the server's 400.
   let pushed = 0;
   if (pushable.length > 0 || deletedIds.length > 0) {
     const pushResult = await syncPush(device, pushable, deletedIds);

@@ -4,7 +4,7 @@
 // WHY THIS FILE LOOKS LIKE THIS
 //   Cloudflare D1 is SQLite. A Worker gets it as `env.DB` (wrangler.toml
 //   `[[d1_databases]] binding = "DB"`). Instead of an HTTP database we run
-//   plain SQL through prepared statements — faster, cheaper, no extra secret.
+//   plain SQL through prepared statements - faster, cheaper, no extra secret.
 //
 // AUTO-BOOTSTRAP (why): a brand-new D1 database is empty. If the schema had to
 //   be pasted into the dashboard before the first request, the very first
@@ -19,7 +19,7 @@
 //   with SQLITE_AUTH. The schema below therefore contains none.
 //
 // ROW MODEL: one row per note (not one JSON blob per vault). That is what
-//   makes per-note sync, search, trash and tombstones possible — the same
+//   makes per-note sync, search, trash and tombstones possible - the same
 //   reason Mail stores one row per message. The legacy `vaults` table is kept
 //   so the old whole-vault endpoints keep working and old blobs migrate once.
 // =============================================================================
@@ -81,7 +81,7 @@ const initializedDbs = new WeakMap();
 /**
  * Runs the idempotent schema once per D1 instance (cold-start safe).
  * Statements run one-by-one (not a single batch) so that, in the unlikely
- * event of one failing remotely, the logs show exactly which one — and the
+ * event of one failing remotely, the logs show exactly which one - and the
  * rest still apply. Same statements as Mail and as worker/schema.sql.
  */
 export async function ensureSchema(d1) {

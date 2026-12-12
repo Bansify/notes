@@ -6,7 +6,7 @@
 // like Mail (mail.bansify.com/api/*). The browser prefers same-origin /api
 // and falls back to this host.
 //
-// Storage is Cloudflare D1 (`env.DB`, database `notes`). Zero Supabase —
+// Storage is Cloudflare D1 (`env.DB`, database `notes`). Zero Supabase -
 // the same native stack as Bansify Mail and Browser, so one Bansify Account
 // unlocks every app with no vendor lock-in.
 //
@@ -31,7 +31,7 @@
 //   PUT    /api/vault                       legacy whole-vault write (compat shim)
 //   DELETE /api/vault                       tombstone the whole vault
 //
-// Auth: Bansify Accounts, two paths (see session.js) — cookie session for the
+// Auth: Bansify Accounts, two paths (see session.js) - cookie session for the
 // web app, OAuth bearer for native clients. 401 means ONLY "signed out";
 // every other Accounts failure is a 503 with its own code, never a 401.
 // =============================================================================
@@ -188,7 +188,7 @@ async function handleNotes(request, env, config, url, path) {
   const db = await Db.from(env);
   const username = session.username;
 
-  // GET /api/notes — list with filter/search/pagination
+  // GET /api/notes - list with filter/search/pagination
   if (path === '/api/notes' && request.method === 'GET') {
     const { notes, nextCursor } = await listNotes(db, username, {
       filter: url.searchParams.get('filter') || 'all',
@@ -199,7 +199,7 @@ async function handleNotes(request, env, config, url, path) {
     return json({ ok: true, notes, nextCursor });
   }
 
-  // POST /api/notes — create
+  // POST /api/notes - create
   if (path === '/api/notes' && request.method === 'POST') {
     assertSafeWrite(request, config);
     const body = await readJson(request, config.maxNoteBytes);
@@ -216,7 +216,7 @@ async function handleNotes(request, env, config, url, path) {
     return json({ ok: true, ...result });
   }
 
-  // DELETE /api/notes/trash — empty trash
+  // DELETE /api/notes/trash - empty trash
   if (path === '/api/notes/trash' && request.method === 'DELETE') {
     assertSafeWrite(request, config);
     const deleted = await emptyTrash(db, username);

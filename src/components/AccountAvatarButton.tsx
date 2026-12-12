@@ -38,7 +38,7 @@ export const AccountAvatarButton: React.FC<AccountAvatarButtonProps> = ({
       : 'Account details';
 
   const title = !account
-    ? 'Bansify Account — sign in to sync'
+    ? 'Bansify Account - sign in to sync'
     : accountCount > 1
       ? `${account.email || account.username} · Switch account (Shift+A)`
       : `${account.email || account.username} · ${syncState}`;

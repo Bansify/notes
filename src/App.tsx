@@ -561,7 +561,7 @@ export default function App() {
       await runSync(notesRef.current);
       showToast('Notes synced');
     } catch {
-      showToast('Sync failed — will retry when online');
+      showToast('Sync failed - will retry when online');
     }
   }, [account, runSync, showToast]);
 
@@ -1406,7 +1406,7 @@ export default function App() {
             )}
           </main>
 
-          {/* Mobile Floating New Note Pill (no bottom navigation bar — matches Bansify Mail) */}
+          {/* Mobile Floating New Note Pill (no bottom navigation bar - matches Bansify Mail) */}
           {!selectedNote && !isSettingsOpen && activeFilter !== 'Trash' && (
             <div className="md:hidden fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-4 z-20">
               <button
@@ -1429,7 +1429,7 @@ export default function App() {
           className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-2rem)] max-w-sm px-4 py-2 rounded-full bg-card-peach text-on-card-peach text-xs font-semibold shadow-lg flex items-center justify-center gap-2 text-center animate-fade-in"
         >
           <WifiOff className="w-3.5 h-3.5 shrink-0" />
-          <span>Offline — notes saved locally</span>
+          <span>Offline - notes saved locally</span>
         </div>
       )}
 

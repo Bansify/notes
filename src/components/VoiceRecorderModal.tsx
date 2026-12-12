@@ -126,7 +126,7 @@ export const VoiceRecorderModal: React.FC<VoiceRecorderModalProps> = ({
                 Voice note
               </h2>
               <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                {speechSupported ? 'Tap mic to dictate' : 'Speech unavailable — type below'}
+                {speechSupported ? 'Tap mic to dictate' : 'Speech unavailable - type below'}
               </p>
             </div>
           </div>
