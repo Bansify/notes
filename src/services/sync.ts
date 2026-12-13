@@ -181,8 +181,22 @@ export async function syncNow(localNotes: Note[]): Promise<{ summary: SyncSummar
   // push - skip the call instead of failing on the server's 400.
   let pushed = 0;
   if (pushable.length > 0 || deletedIds.length > 0) {
-    const pushResult = await syncPush(device, pushable, deletedIds);
-    pushed = pushResult.pushed;
+    // The Worker rejects a push above 500 notes, and one huge body times out on a
+    // phone, so a vault with more notes than that could never sync at all.
+    const NOTE_BATCH = 100;
+    const batches: Array<{ notes: Note[]; deleted: string[] }> = [];
+    for (let i = 0; i < pushable.length; i += NOTE_BATCH) {
+      batches.push({ notes: pushable.slice(i, i + NOTE_BATCH), deleted: [] });
+    }
+    // Tombstones ride with the first batch, or travel alone when nothing else is queued.
+    if (batches.length === 0) batches.push({ notes: [], deleted: deletedIds });
+    else batches[0].deleted = deletedIds;
+
+    for (const batch of batches) {
+      if (batch.notes.length === 0 && batch.deleted.length === 0) continue;
+      const pushResult = await syncPush(device, batch.notes, batch.deleted);
+      pushed += pushResult.pushed;
+    }
   }
 
   let cursor = getCursor();
