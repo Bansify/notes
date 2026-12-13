@@ -489,18 +489,26 @@ export default function App() {
     setNotes(localNotes.length > 0 ? localNotes : INITIAL_NOTES);
   }, []);
 
+  /** Set while an account switch is in flight, so auto-sync stands down. */
+  const isSwitchingRef = useRef(false);
+
   const handleSwitchAccount = useCallback(
     async (target: AccountSummary) => {
       if (sessionInfo?.activeId === target.id) return;
-      navigateToAccount(target.authuser);
-      setCursor(EPOCH_CURSOR);
-      resetSessionRequests();
-      setSelectedNoteId(null);
+      if (isSwitchingRef.current) return;
+      isSwitchingRef.current = true;
 
       try {
+        // Ask Accounts FIRST. Changing the URL before this resolved meant any
+        // in-flight sync read the new /u/<slot>/ while notesRef still held the
+        // previous account's notes, and pushed them into the target mailbox.
         if (sessionInfo?.source === 'cookie') {
           await switchAccountRemote({ id: target.id });
         }
+        navigateToAccount(target.authuser);
+        setCursor(EPOCH_CURSOR);
+        resetSessionRequests();
+        setSelectedNoteId(null);
         setSessionEpoch((n) => n + 1);
         showToast(`Switched to ${target.email}`);
       } catch (err) {
@@ -516,6 +524,8 @@ export default function App() {
           }
         }
         showToast(err instanceof Error ? err.message : 'Could not switch account');
+      } finally {
+        isSwitchingRef.current = false;
       }
     },
     [sessionInfo, showToast],
