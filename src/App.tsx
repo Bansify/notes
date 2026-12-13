@@ -309,12 +309,16 @@ export default function App() {
         }
 
         let session: SessionInfo | null = null;
+        let identityUnavailable = false;
         try {
           const shared = requestIdentity();
           session = await shared.promise;
           shared.release();
-        } catch {
+        } catch (err) {
           session = null;
+          // 401 is "signed out"; a network failure or 5xx is "not right now".
+          const status = typeof (err as { status?: unknown })?.status;
+          identityUnavailable = typeof status !== 'number' || status === 0 || status >= 500;
         }
         if (session && (!session.user || typeof session.user.username !== 'string')) {
           session = null;
@@ -328,6 +332,14 @@ export default function App() {
         if (cancelled) return;
 
         if (!user) {
+          // This browser had a session, so a failing Accounts is an outage, not a
+          // sign-out. Keep the cached notes on screen and say we are offline
+          // instead of dropping the person into the signed-out demo notes.
+          if (identityUnavailable && hasStoredSession()) {
+            hydratedRef.current = true;
+            setSyncState('offline');
+            return;
+          }
           setAccount(null);
           setSessionInfo(null);
           setSyncPrefs(null);
