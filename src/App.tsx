@@ -301,10 +301,13 @@ export default function App() {
               window.history.replaceState({}, '', window.location.pathname);
             }
           } catch (callbackErr) {
-            console.warn(
-              'signin_callback_failed',
-              callbackErr instanceof Error ? callbackErr.message : callbackErr,
-            );
+            // A failed callback used to be a console.warn only: the person landed
+            // back on the app with no idea why they were still signed out.
+            const detail = callbackErr instanceof Error ? callbackErr.message : 'Sign-in did not complete.';
+            setToastMessage(`Sign-in failed: ${detail}`);
+            // Drop ?code=&state= so a reload does not replay a spent code.
+            window.history.replaceState({}, '', window.location.pathname);
+            console.warn('signin_callback_failed', detail);
           }
         }
 
