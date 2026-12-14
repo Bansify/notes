@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { prepareImageAttachment } from '../lib/imageAttachment';
 import {
   Archive,
   ArchiveRestore,
@@ -233,23 +234,31 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     onShowToast('Exported Markdown');
   };
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    // Clear the input straight away so picking the same file twice still fires.
+    e.target.value = '';
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
+    try {
+      // Downscale first: an untouched phone photo becomes megabytes of base64
+      // and the whole note fails to sync.
+      const prepared = await prepareImageAttachment(file);
       onUpdateNote(
         touchUpdated({
           attachments: [
             ...note.attachments,
-            { id: `att-${Date.now()}`, name: file.name, dataUrl: String(reader.result || '') },
+            { id: `att-${Date.now()}`, name: prepared.name, dataUrl: prepared.dataUrl },
           ],
         }),
       );
-      onShowToast(`Attached ${file.name}`);
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
+      onShowToast(
+        prepared.resized
+          ? `Attached ${prepared.name} (resized to ${Math.round(prepared.bytes / 1024)} KB)`
+          : `Attached ${prepared.name}`,
+      );
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'Could not attach that file.');
+    }
   };
 
   return (
