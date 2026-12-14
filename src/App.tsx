@@ -301,20 +301,27 @@ export default function App() {
               window.history.replaceState({}, '', window.location.pathname);
             }
           } catch (callbackErr) {
-            console.warn(
-              'signin_callback_failed',
-              callbackErr instanceof Error ? callbackErr.message : callbackErr,
-            );
+            // A failed callback used to be a console.warn only: the person landed
+            // back on the app with no idea why they were still signed out.
+            const detail = callbackErr instanceof Error ? callbackErr.message : 'Sign-in did not complete.';
+            setToastMessage(`Sign-in failed: ${detail}`);
+            // Drop ?code=&state= so a reload does not replay a spent code.
+            window.history.replaceState({}, '', window.location.pathname);
+            console.warn('signin_callback_failed', detail);
           }
         }
 
         let session: SessionInfo | null = null;
+        let identityUnavailable = false;
         try {
           const shared = requestIdentity();
           session = await shared.promise;
           shared.release();
-        } catch {
+        } catch (err) {
           session = null;
+          // 401 is "signed out"; a network failure or 5xx is "not right now".
+          const status = typeof (err as { status?: unknown })?.status;
+          identityUnavailable = typeof status !== 'number' || status === 0 || status >= 500;
         }
         if (session && (!session.user || typeof session.user.username !== 'string')) {
           session = null;
@@ -328,6 +335,14 @@ export default function App() {
         if (cancelled) return;
 
         if (!user) {
+          // This browser had a session, so a failing Accounts is an outage, not a
+          // sign-out. Keep the cached notes on screen and say we are offline
+          // instead of dropping the person into the signed-out demo notes.
+          if (identityUnavailable && hasStoredSession()) {
+            hydratedRef.current = true;
+            setSyncState('offline');
+            return;
+          }
           setAccount(null);
           setSessionInfo(null);
           setSyncPrefs(null);
@@ -477,18 +492,26 @@ export default function App() {
     setNotes(localNotes.length > 0 ? localNotes : INITIAL_NOTES);
   }, []);
 
+  /** Set while an account switch is in flight, so auto-sync stands down. */
+  const isSwitchingRef = useRef(false);
+
   const handleSwitchAccount = useCallback(
     async (target: AccountSummary) => {
       if (sessionInfo?.activeId === target.id) return;
-      navigateToAccount(target.authuser);
-      setCursor(EPOCH_CURSOR);
-      resetSessionRequests();
-      setSelectedNoteId(null);
+      if (isSwitchingRef.current) return;
+      isSwitchingRef.current = true;
 
       try {
+        // Ask Accounts FIRST. Changing the URL before this resolved meant any
+        // in-flight sync read the new /u/<slot>/ while notesRef still held the
+        // previous account's notes, and pushed them into the target mailbox.
         if (sessionInfo?.source === 'cookie') {
           await switchAccountRemote({ id: target.id });
         }
+        navigateToAccount(target.authuser);
+        setCursor(EPOCH_CURSOR);
+        resetSessionRequests();
+        setSelectedNoteId(null);
         setSessionEpoch((n) => n + 1);
         showToast(`Switched to ${target.email}`);
       } catch (err) {
@@ -504,6 +527,8 @@ export default function App() {
           }
         }
         showToast(err instanceof Error ? err.message : 'Could not switch account');
+      } finally {
+        isSwitchingRef.current = false;
       }
     },
     [sessionInfo, showToast],

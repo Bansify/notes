@@ -108,7 +108,7 @@ function textOrNull(value) {
  * browser is really signed out. Throws HttpError(503) when Accounts cannot
  * be read - never a 401 for a broken handoff.
  */
-export async function resolveSession(request, env, config) {
+async function resolveSessionUncached(request, env, config) {
   // Dev-only bypass for local testing without Accounts. Never in production.
   if (config.devAuthUsername) {
     const username = normalizeUsername(config.devAuthUsername);
@@ -299,4 +299,18 @@ export function parseAccounts(raw, config) {
 /** Browser-facing sign-in link (Accounts web app). */
 export function signinBaseUrl(config) {
   return config.authSigninUrl;
+}
+
+const sessionByRequest = new WeakMap();
+
+/**
+ * The same request resolved its session more than once: the route handler, then
+ * the retention pass after every write. That meant two /api/auth/me calls per
+ * write. The promise is cached per Request object, so the second caller reuses it.
+ */
+export function resolveSession(request, env, config) {
+  if (!sessionByRequest.has(request)) {
+    sessionByRequest.set(request, resolveSessionUncached(request, env, config));
+  }
+  return sessionByRequest.get(request);
 }
