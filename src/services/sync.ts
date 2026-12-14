@@ -60,6 +60,11 @@ export interface SyncSummary {
 export interface MergePlan {
   toUpsert: Note[];
   toDelete: string[];
+  /**
+   * When the plan was built, in epoch milliseconds. A note edited after this
+   * was changed while the request was in flight, so it must not be overwritten.
+   */
+  snapshotAt?: number;
 }
 
 /**
@@ -81,7 +86,7 @@ export function planMerge(localNotes: Note[], pulledNotes: Note[], pulledDeleted
   for (const id of pulledDeletedIds) {
     if (localById.has(id)) toDelete.push(id);
   }
-  return { toUpsert, toDelete };
+  return { toUpsert, toDelete, snapshotAt: Date.now() };
 }
 
 export function getDevice(): SyncDevice {
@@ -230,7 +235,23 @@ export async function syncNow(localNotes: Note[]): Promise<{ summary: SyncSummar
 /** Applies a merge plan to a notes array (pure, returns a new array). */
 export function applyPlan(localNotes: Note[], plan: MergePlan): Note[] {
   const byId = new Map(localNotes.map((n) => [n.id, n]));
-  for (const note of plan.toUpsert) byId.set(note.id, note);
-  for (const id of plan.toDelete) byId.delete(id);
+
+  for (const note of plan.toUpsert) {
+    const existing = byId.get(note.id);
+    // The person kept typing while the pull was in flight: their note is newer
+    // than the one the plan decided to write, so the plan loses.
+    if (existing && (existing.updatedTimestamp || 0) > (note.updatedTimestamp || 0)) continue;
+    byId.set(note.id, note);
+  }
+
+  const snapshotAt = plan.snapshotAt ?? 0;
+  for (const id of plan.toDelete) {
+    const existing = byId.get(id);
+    // Same rule for tombstones: a note edited after the plan was built is not
+    // the note the server saw deleted.
+    if (existing && snapshotAt > 0 && (existing.updatedTimestamp || 0) > snapshotAt) continue;
+    byId.delete(id);
+  }
+
   return [...byId.values()].sort((a, b) => (b.updatedTimestamp || 0) - (a.updatedTimestamp || 0));
 }
