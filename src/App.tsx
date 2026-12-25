@@ -62,7 +62,7 @@ import { navigateToAccount, onUrlAccountChange } from './services/authuser';
 import { manageHrefFor } from './services/accountMenu';
 import { preloadAccountWidget } from './services/accountWidget';
 import { requestIdentity, resetSessionRequests } from './services/sessionClient';
-import { applyPlan, queuePending, setCursor, syncNow } from './services/sync';
+import { applyPlan, queuePending, setCursor, setSyncScope, syncNow } from './services/sync';
 
 const STORAGE_KEY = 'bansify_notes_vault_v1';
 const THEME_STORAGE_KEY = 'bansify_notes_theme_v1';
@@ -328,6 +328,7 @@ export default function App() {
         if (cancelled) return;
 
         if (!user) {
+          setSyncScope(null);
           setAccount(null);
           setSessionInfo(null);
           setSyncPrefs(null);
@@ -339,6 +340,7 @@ export default function App() {
 
         // Load account-scoped notes if we switched accounts; on first boot keep
         // any legacy local notes under STORAGE_KEY so nothing is lost.
+        setSyncScope(user.username ?? null);
         let initialSnapshot = notesRef.current;
         if (user.username) {
           const scoped = readStoredNotes(`${STORAGE_KEY}:${user.username}`, []);
@@ -404,6 +406,7 @@ export default function App() {
   // Follow browser Back/Forward between /u/0/ and /u/1/.
   useEffect(() => {
     return onUrlAccountChange(() => {
+      setSyncScope(null);
       setCursor(EPOCH_CURSOR);
       resetSessionRequests();
       setSelectedNoteId(null);
@@ -839,8 +842,28 @@ export default function App() {
           setNotes((prev) => {
             const byId = new Map(prev.map((n) => [n.id, n]));
             let added = 0;
-            for (const note of incoming) {
-              if (!note || typeof note.id !== 'string') continue;
+            for (const raw of incoming) {
+              if (!raw || typeof raw.id !== 'string') continue;
+              const note: Note = {
+                id: raw.id,
+                title: typeof raw.title === 'string' ? raw.title : '',
+                category: typeof raw.category === 'string' ? raw.category : 'Personal',
+                color: raw.color || 'blue',
+                icon: raw.icon || 'file',
+                pinned: Boolean(raw.pinned),
+                archived: Boolean(raw.archived),
+                trashed: Boolean(raw.trashed),
+                locked: Boolean(raw.locked),
+                checklistTitle: typeof raw.checklistTitle === 'string' ? raw.checklistTitle : '',
+                checklist: Array.isArray(raw.checklist) ? raw.checklist : [],
+                body: typeof raw.body === 'string' ? raw.body : '',
+                callouts: Array.isArray(raw.callouts) ? raw.callouts : [],
+                tags: Array.isArray(raw.tags) ? raw.tags : [],
+                attachments: Array.isArray(raw.attachments) ? raw.attachments : [],
+                voiceMemos: Array.isArray(raw.voiceMemos) ? raw.voiceMemos : [],
+                updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : 'Just now',
+                updatedTimestamp: typeof raw.updatedTimestamp === 'number' ? raw.updatedTimestamp : Date.now(),
+              };
               const existing = byId.get(note.id);
               if (!existing || (note.updatedTimestamp || 0) > (existing.updatedTimestamp || 0)) {
                 byId.set(note.id, note);

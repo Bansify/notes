@@ -240,7 +240,15 @@ async function handleNotes(request, env, config, url, path) {
       if (!existing) throw new HttpError(404, 'note_not_found', 'Note not found.');
       const body = await readJson(request, config.maxNoteBytes);
       const patch = body?.note ?? body ?? {};
-      const merged = validateNote({ ...existing, ...patch, id });
+      const merged = validateNote({
+        ...existing,
+        ...patch,
+        id,
+        updatedTimestamp:
+          patch.updatedTimestamp !== undefined
+            ? patch.updatedTimestamp
+            : Math.max(Date.now(), (existing.updatedTimestamp || 0) + 1),
+      });
       await upsertNote(db, username, merged);
       return json({ ok: true, note: await getNote(db, username, id) });
     }

@@ -236,6 +236,11 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 750 * 1024) {
+      onShowToast('Image must be under 750 KB');
+      e.target.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       onUpdateNote(

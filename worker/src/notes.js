@@ -168,7 +168,7 @@ const INSERT_SQL = `INSERT INTO notes (
     body = excluded.body, callouts_json = excluded.callouts_json, tags_json = excluded.tags_json,
     attachments_json = excluded.attachments_json, voice_memos_json = excluded.voice_memos_json,
     deleted = 0, updated_at = excluded.updated_at
-  WHERE excluded.updated_at > notes.updated_at`;
+  WHERE notes.username = excluded.username AND excluded.updated_at > notes.updated_at`;
 
 /**
  * Upserts one note with last-write-wins on `updated_at` (Browser sync rule).
