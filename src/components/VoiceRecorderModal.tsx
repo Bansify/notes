@@ -88,11 +88,16 @@ export const VoiceRecorderModal: React.FC<VoiceRecorderModalProps> = ({
         // ignore
       }
     } else {
-      setIsRecording(true);
       try {
+        // Start first: flipping the flag before this succeeds left the sheet
+        // showing "recording" with a running timer when the mic never opened.
         recognitionRef.current?.start();
-      } catch {
-        // ignore
+        setDurationSec(0);
+        setIsRecording(true);
+      } catch (err) {
+        setIsRecording(false);
+        setDurationSec(0);
+        console.error('voice_recorder_start_failed', err instanceof Error ? err.message : String(err));
       }
     }
   };

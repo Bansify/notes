@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS notes_settings (
 );
 
 CREATE TABLE IF NOT EXISTS notes (
-  id                  TEXT PRIMARY KEY,
+  id                  TEXT NOT NULL,
   username            TEXT NOT NULL,
   title               TEXT NOT NULL DEFAULT '',
   category            TEXT NOT NULL DEFAULT 'Product',
@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS notes (
   voice_memos_json    TEXT NOT NULL DEFAULT '[]',
   deleted             INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)),
   updated_at          TEXT NOT NULL,
-  created_at          TEXT NOT NULL
+  created_at          TEXT NOT NULL,
+  PRIMARY KEY (username, id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_notes_user_updated

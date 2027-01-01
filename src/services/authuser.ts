@@ -10,10 +10,10 @@
 // Worker asks Accounts for THAT slot without touching the browser-wide cookie.
 // =============================================================================
 
-export const MAX_AUTHUSER = 5;
+export const MAX_AUTHUSER = 4;
 
 const INDEX_RE = /^\d$/;
-const SLOT_RE = /^[a-f]$/;
+const SLOT_RE = /^[a-e]$/;
 const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 /** Normalises a selector to "0".."5", a slot letter, or a username. */

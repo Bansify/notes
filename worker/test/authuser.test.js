@@ -4,7 +4,9 @@ import { normalizeAuthUser, authUserFromRequest, authUserIndex } from '../src/au
 
 test('normalizeAuthUser accepts indices, slots and usernames', () => {
   assert.equal(normalizeAuthUser('0'), '0');
-  assert.equal(normalizeAuthUser('5'), '5');
+  // Accounts allows five browser slots (0..4, a..e).
+  assert.equal(normalizeAuthUser('4'), '4');
+  assert.equal(normalizeAuthUser('e'), 'e');
   assert.equal(normalizeAuthUser('a'), 'a');
   assert.equal(normalizeAuthUser('Pawan'), 'pawan');
   assert.equal(normalizeAuthUser('work@example.com'), 'work');
@@ -12,7 +14,10 @@ test('normalizeAuthUser accepts indices, slots and usernames', () => {
 });
 
 test('normalizeAuthUser rejects anything unexpected', () => {
+  assert.equal(normalizeAuthUser('5'), null);
   assert.equal(normalizeAuthUser('6'), null);
+  // A single letter that is not a slot is still a valid username, so it stays.
+  assert.equal(normalizeAuthUser('f'), 'f');
   assert.equal(normalizeAuthUser(''), null);
   assert.equal(normalizeAuthUser('abc!'), null);
   assert.equal(normalizeAuthUser(null), null);

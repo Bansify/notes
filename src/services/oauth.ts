@@ -189,6 +189,14 @@ export async function fetchUserInfo(accessToken: string): Promise<AccountUser> {
   };
 }
 
+/**
+ * One refresh at a time. The refresh token is single-use, so two requests that
+ * both see an expired access token would race: the first rotates the token and
+ * the second is answered with `invalid_grant`, which used to clear the session
+ * and sign the person out.
+ */
+let refreshInFlight: Promise<string | null> | null = null;
+
 /** A valid access token, refreshed first when it is about to expire. */
 export async function getAccessToken(): Promise<string | null> {
   const tokens = readTokens();
@@ -198,17 +206,37 @@ export async function getAccessToken(): Promise<string | null> {
     writeTokens(null);
     return null;
   }
-  try {
-    const refreshed = await tokenRequest({
-      grant_type: 'refresh_token',
-      refresh_token: tokens.refresh_token,
-    });
-    writeTokens(refreshed);
-    return refreshed.access_token;
-  } catch {
-    writeTokens(null);
-    return null;
+
+  // Capture it: narrowing on `tokens.refresh_token` does not survive into the closure.
+  const refreshToken = tokens.refresh_token;
+
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      try {
+        const refreshed = await tokenRequest({
+          grant_type: 'refresh_token',
+          refresh_token: refreshToken,
+        });
+        // A response without an access token is not a session.
+        const token = refreshed.access_token;
+        if (!token) {
+          writeTokens(null);
+          return null;
+        }
+        writeTokens(refreshed);
+        return token;
+      } catch (err) {
+        // Only a rejected grant ends the session. A network blip or a 5xx must
+        // not, or a flaky connection would log the person out.
+        const message = err instanceof Error ? err.message : String(err);
+        if (/invalid_grant/i.test(message)) writeTokens(null);
+        return null;
+      } finally {
+        refreshInFlight = null;
+      }
+    })();
   }
+  return refreshInFlight;
 }
 
 /** Revokes this client's grant, then clears the local session either way. */
