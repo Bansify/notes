@@ -269,7 +269,3 @@
 .voice-pulse-ring-delayed {
   animation: voicePulse 1.4s cubic-bezier(0.2, 0, 0, 1) 0.55s infinite;
 }
-
-[data-embed='true'] [data-browser-chrome] {
-  display: none !important;
-}

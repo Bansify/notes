@@ -4,7 +4,7 @@
 // Why the CSRF check: the session can be a cookie (Accounts sets cookies on
 // .bansify.com, so they reach this Worker on notes.bansify.com). Any site could
 // try to POST to /api/notes and the browser would attach the cookie. So for
-// every write we require the Origin header to be one of our own origins —
+// every write we require the Origin header to be one of our own origins -
 // unless the caller sends a Bearer token, which a page on another site cannot
 // attach on its own. Same rule as Bansify Mail (worker/src/http.ts).
 // =============================================================================
@@ -69,7 +69,7 @@ export function assertSafeWrite(request, config) {
   const type = request.headers.get('content-type') || '';
   // Every modern browser sends Origin on cross-site writes, so the origin check
   // above is the primary defence. The content-type check is for legacy clients
-  // that send no Origin: if they DO declare one, it must be JSON — a cross-site
+  // that send no Origin: if they DO declare one, it must be JSON - a cross-site
   // HTML form cannot send application/json. A bodiless DELETE/restore (no
   // content-type at all) is allowed: forms cannot send DELETE, and our own
   // frontend sends content-type only with a body (same as Mail).

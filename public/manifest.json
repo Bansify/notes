@@ -1,7 +1,7 @@
 {
   "name": "Bansify Notes",
   "short_name": "Notes",
-  "description": "An expressive, tactile pastel Bento notes workspace for capturing thoughts, interactive checklists, technical specs and voice notes. Part of the Bansify ecosystem — one Bansify Account unlocks Mail, Drive, Store and more.",
+  "description": "An expressive, tactile pastel Bento notes workspace for capturing thoughts, interactive checklists, technical specs and voice notes. Part of the Bansify ecosystem - one Bansify Account unlocks Mail, Drive, Store and more.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

@@ -106,7 +106,7 @@ function textOrNull(value) {
 /**
  * Resolves the signed-in Bansify Account for this request, or null when the
  * browser is really signed out. Throws HttpError(503) when Accounts cannot
- * be read — never a 401 for a broken handoff.
+ * be read - never a 401 for a broken handoff.
  */
 export async function resolveSession(request, env, config) {
   // Dev-only bypass for local testing without Accounts. Never in production.

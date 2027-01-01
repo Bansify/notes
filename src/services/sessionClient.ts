@@ -5,12 +5,12 @@
 // (or React's development StrictMode double effect) asked again. That is a
 // second Accounts verification for an answer that is already on the wire, so
 // this module keeps exactly one in-flight request per endpoint + account
-// selector — the same pattern as Bansify Mail (src/services/sessionClient.ts).
+// selector - the same pattern as Bansify Mail (src/services/sessionClient.ts).
 //
 // Rules that matter for security and for the UI:
 //   * the account selector is part of the key, so /u/0 and /u/1 never share
 //     an answer (late results cannot cross accounts);
-//   * nothing is cached once the request settles — no long-lived
+//   * nothing is cached once the request settles - no long-lived
 //     authenticated payload lives in memory, storage or a service worker;
 //   * every caller releases when it stops caring (unmount, account change)
 //     and the LAST release aborts the network call.

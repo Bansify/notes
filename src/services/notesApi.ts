@@ -19,11 +19,11 @@ import { authUserHeaders } from './authuser';
 
 // The browser prefers same-origin /api. When Notes is deployed on a host where
 // Pages cannot route /api to the Worker (the SPA shell answers everything with
-// 200 + text/html), every JSON call silently broke — session included — which
+// 200 + text/html), every JSON call silently broke - session included - which
 // is exactly how "Cannot read properties of undefined (reading 'username')"
 // happened. So the client detects a non-JSON /api answer at runtime and falls
 // back to the Worker's custom domain ONCE per page load, then remembers it.
-// The fallback INCLUDES the /api prefix — the Worker's routes live under /api.
+// The fallback INCLUDES the /api prefix - the Worker's routes live under /api.
 const PRODUCTION_FALLBACK_BASE = 'https://api.notes.bansify.com/api';
 
 function resolveApiBase(): string {

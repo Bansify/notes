@@ -1,7 +1,7 @@
 // =============================================================================
 // Notes storage: one D1 row per note, scoped to the signed-in username.
 //
-// The browser never picks the user id — every query is scoped to the username
+// The browser never picks the user id - every query is scoped to the username
 // the Accounts session resolved. The frontend Note shape (src/types.ts) maps
 // 1:1 onto the row; JSON columns hold the arrays/objects, `updated_at` is the
 // ISO form of the note's `updatedTimestamp` and doubles as the sync cursor.
@@ -168,7 +168,7 @@ const INSERT_SQL = `INSERT INTO notes (
     body = excluded.body, callouts_json = excluded.callouts_json, tags_json = excluded.tags_json,
     attachments_json = excluded.attachments_json, voice_memos_json = excluded.voice_memos_json,
     deleted = 0, updated_at = excluded.updated_at
-  WHERE excluded.updated_at > notes.updated_at`;
+  WHERE notes.username = excluded.username AND excluded.updated_at > notes.updated_at`;
 
 /**
  * Upserts one note with last-write-wins on `updated_at` (Browser sync rule).

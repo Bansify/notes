@@ -80,7 +80,7 @@ import { navigateToAccount, onUrlAccountChange } from './services/authuser';
 import { manageHrefFor } from './services/accountMenu';
 import { preloadAccountWidget } from './services/accountWidget';
 import { requestIdentity, resetSessionRequests } from './services/sessionClient';
-import { applyPlan, queuePending, setCursor, syncNow } from './services/sync';
+import { applyPlan, queuePending, setCursor, setSyncScope, syncNow } from './services/sync';
 
 const STORAGE_KEY = 'bansify_notes_vault_v1';
 const THEME_STORAGE_KEY = 'bansify_notes_theme_v1';
@@ -249,12 +249,9 @@ export default function App() {
     }
   }, [isSplitView]);
 
-  // Support Bansify Browser embed mode (?embed=1).
+  // Ensure the full header and sidebar always render even when embedded.
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('embed') === '1') {
-      document.documentElement.dataset.embed = 'true';
-    }
+    delete document.documentElement.dataset.embed;
   }, []);
 
   const showToast = useCallback((msg: string) => setToastMessage(msg), []);
@@ -359,6 +356,7 @@ export default function App() {
         if (cancelled) return;
 
         if (!user) {
+          setSyncScope(null);
           setAccount(null);
           setSessionInfo(null);
           setSyncPrefs(null);
@@ -370,6 +368,7 @@ export default function App() {
 
         // Load account-scoped notes if we switched accounts; on first boot keep
         // any legacy local notes under STORAGE_KEY so nothing is lost.
+        setSyncScope(user.username ?? null);
         let initialSnapshot = notesRef.current;
         if (user.username) {
           const scoped = readStoredNotes(`${STORAGE_KEY}:${user.username}`, []);
@@ -435,6 +434,7 @@ export default function App() {
   // Follow browser Back/Forward between /u/0/ and /u/1/.
   useEffect(() => {
     return onUrlAccountChange(() => {
+      setSyncScope(null);
       setCursor(EPOCH_CURSOR);
       resetSessionRequests();
       setSelectedNoteId(null);
@@ -592,7 +592,7 @@ export default function App() {
       await runSync(notesRef.current);
       showToast('Notes synced');
     } catch {
-      showToast('Sync failed — will retry when online');
+      showToast('Sync failed - will retry when online');
     }
   }, [account, runSync, showToast]);
 
@@ -870,8 +870,28 @@ export default function App() {
           setNotes((prev) => {
             const byId = new Map(prev.map((n) => [n.id, n]));
             let added = 0;
-            for (const note of incoming) {
-              if (!note || typeof note.id !== 'string') continue;
+            for (const raw of incoming) {
+              if (!raw || typeof raw.id !== 'string') continue;
+              const note: Note = {
+                id: raw.id,
+                title: typeof raw.title === 'string' ? raw.title : '',
+                category: typeof raw.category === 'string' ? raw.category : 'Personal',
+                color: raw.color || 'blue',
+                icon: raw.icon || 'file',
+                pinned: Boolean(raw.pinned),
+                archived: Boolean(raw.archived),
+                trashed: Boolean(raw.trashed),
+                locked: Boolean(raw.locked),
+                checklistTitle: typeof raw.checklistTitle === 'string' ? raw.checklistTitle : '',
+                checklist: Array.isArray(raw.checklist) ? raw.checklist : [],
+                body: typeof raw.body === 'string' ? raw.body : '',
+                callouts: Array.isArray(raw.callouts) ? raw.callouts : [],
+                tags: Array.isArray(raw.tags) ? raw.tags : [],
+                attachments: Array.isArray(raw.attachments) ? raw.attachments : [],
+                voiceMemos: Array.isArray(raw.voiceMemos) ? raw.voiceMemos : [],
+                updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : 'Just now',
+                updatedTimestamp: typeof raw.updatedTimestamp === 'number' ? raw.updatedTimestamp : Date.now(),
+              };
               const existing = byId.get(note.id);
               if (!existing || (note.updatedTimestamp || 0) > (existing.updatedTimestamp || 0)) {
                 byId.set(note.id, note);
@@ -1299,7 +1319,7 @@ export default function App() {
       <div className="flex h-[100dvh] w-full flex-col bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface">
         <div className="flex flex-1 min-h-0">
           {/* Desktop Collapsible Sidebar (md+) */}
-          <div className="hidden md:block shrink-0" data-browser-chrome>
+          <div className="hidden md:block shrink-0">
             {renderSidebar('desktop')}
           </div>
 
@@ -1344,7 +1364,7 @@ export default function App() {
             {/* Mobile Search Header (hidden inside editor & settings, exact MailShell pattern) */}
             {!selectedNote && !isSettingsOpen && (
               <div
-                data-browser-chrome
+               
                 className="relative z-10 flex md:hidden items-center gap-2 px-4 pt-3 pb-1.5 shrink-0"
               >
                 <motion.button
@@ -1696,7 +1716,7 @@ export default function App() {
               className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-2rem)] max-w-sm px-4 py-2 rounded-full bg-card-peach text-on-card-peach text-xs font-semibold shadow-lg flex items-center justify-center gap-2 text-center"
             >
               <WifiOff className="w-3.5 h-3.5 shrink-0" />
-              <span>Offline — notes saved locally</span>
+              <span>Offline - notes saved locally</span>
             </motion.div>
           )}
         </AnimatePresence>

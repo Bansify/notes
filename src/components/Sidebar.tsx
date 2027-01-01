@@ -443,7 +443,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onClick={onRetrySync}
                 className="text-left text-xs text-light-error dark:text-card-rose hover:underline cursor-pointer"
               >
-                Sync failed — retry
+                Sync failed - retry
               </button>
             ) : (
               <span className="inline-flex items-center gap-1.5 tabular-nums whitespace-nowrap">
@@ -496,11 +496,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             transition={SPRING_SNAPPY}
             onPointerDown={spawnRipple}
             onClick={(event) => onOpenAccountSheet(event.currentTarget)}
-            title={
-              account
-                ? `${account.email || account.username} — switch account`
-                : 'Sign in with Bansify Account'
-            }
+            title={account ? `${account.email || account.username} - switch account` : 'Sign in with Bansify Account'}
             aria-label={accountAriaLabel}
             aria-haspopup="dialog"
             className={`m3-ripple flex min-w-0 flex-1 items-center gap-2.5 rounded-xl text-left cursor-pointer ${

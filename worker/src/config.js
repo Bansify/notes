@@ -16,7 +16,7 @@
 //                    accountUrl, account widget). Optional; falls back to
 //                    AUTH_HUB_URL when unset.
 //
-// Storage is Cloudflare D1 (`[[d1_databases]] binding = "DB"`), not Supabase —
+// Storage is Cloudflare D1 (`[[d1_databases]] binding = "DB"`), not Supabase -
 // exactly like Mail and Browser, so one Bansify Account unlocks every app with
 // no vendor lock-in. No secrets live in this file; the only secret this Worker
 // could ever need is none (auth is verified against Accounts, never stored).
@@ -78,7 +78,7 @@ export function readConfig(env = {}) {
 }
 
 /**
- * Which settings this Worker instance can actually see. Booleans only — never
+ * Which settings this Worker instance can actually see. Booleans only - never
  * a value, never a prefix, never a length. `/health` returns this so a var a
  * deploy removed is obvious right away instead of surfacing as a 503 later.
  */

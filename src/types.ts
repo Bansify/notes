@@ -349,10 +349,10 @@ export const INITIAL_NOTES: Note[] = [
     locked: false,
     checklistTitle: 'Reading reflection',
     checklist: [
-      { id: 'dp-1', text: 'Less, but better — Dieter Rams', checked: true },
+      { id: 'dp-1', text: 'Less, but better - Dieter Rams', checked: true },
       { id: 'dp-2', text: 'Honest materials and calm notifications', checked: true },
     ],
-    body: 'Good design is as little design as possible — Dieter Rams. Less, but better – because it concentrates on the essential aspects, and the products are not burdened with non-essentials.',
+    body: 'Good design is as little design as possible - Dieter Rams. Less, but better - because it concentrates on the essential aspects, and the products are not burdened with non-essentials.',
     callouts: [
       {
         id: 'cal-4',

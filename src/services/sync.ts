@@ -1,5 +1,5 @@
 // =============================================================================
-// Notes sync engine — two-way, local-first, Browser-style.
+// Notes sync engine - two-way, local-first, Browser-style.
 //
 // The vault stays in localStorage (the source of truth on this device). When
 // signed in, the engine pushes the full local state and pulls what changed
@@ -28,6 +28,13 @@ const DEVICE_KEY = 'bansify_notes_device_v1';
 const CURSOR_KEY = 'bansify_notes_sync_cursor_v1';
 const PENDING_KEY = 'bansify_notes_pending_v1';
 const EPOCH = '1970-01-01T00:00:00.000Z';
+
+let activeScope = 'anon';
+export function setSyncScope(username?: string | null): void {
+  activeScope = username && username.trim() ? username.trim().toLowerCase() : 'anon';
+}
+const cursorKey = () => `${CURSOR_KEY}:${activeScope}`;
+const pendingKey = () => `${PENDING_KEY}:${activeScope}`;
 
 export interface SyncSummary {
   pushed: number;
@@ -90,7 +97,7 @@ export function getDevice(): SyncDevice {
 
 export function getCursor(): string {
   try {
-    return localStorage.getItem(CURSOR_KEY) || EPOCH;
+    return localStorage.getItem(cursorKey()) || EPOCH;
   } catch {
     return EPOCH;
   }
@@ -98,27 +105,27 @@ export function getCursor(): string {
 
 export function setCursor(cursor: string): void {
   try {
-    localStorage.setItem(CURSOR_KEY, cursor);
+    localStorage.setItem(cursorKey(), cursor);
   } catch {
     // ignore
   }
 }
 
-/** Ids of notes permanently deleted on this device — sent as push tombstones. */
+/** Ids of notes permanently deleted on this device - sent as push tombstones. */
 export function queuePending(ids: string[]): void {
   try {
-    const current = new Set(JSON.parse(localStorage.getItem(PENDING_KEY) || '[]') as string[]);
+    const current = new Set(JSON.parse(localStorage.getItem(pendingKey()) || '[]') as string[]);
     ids.forEach((id) => current.add(id));
-    localStorage.setItem(PENDING_KEY, JSON.stringify([...current].slice(0, 500)));
+    localStorage.setItem(pendingKey(), JSON.stringify([...current].slice(0, 500)));
   } catch {
     // ignore
   }
 }
 
-/** Reads the queue WITHOUT removing it — clearPending() runs only after a successful push. */
+/** Reads the queue WITHOUT removing it - clearPending() runs only after a successful push. */
 export function readPending(): string[] {
   try {
-    const raw = localStorage.getItem(PENDING_KEY);
+    const raw = localStorage.getItem(pendingKey());
     return raw ? (JSON.parse(raw) as string[]) : [];
   } catch {
     return [];
@@ -130,11 +137,11 @@ export function removePending(ids: string[]): void {
   if (ids.length === 0) return;
   try {
     const sent = new Set(ids);
-    const remaining = (JSON.parse(localStorage.getItem(PENDING_KEY) || '[]') as string[]).filter(
+    const remaining = (JSON.parse(localStorage.getItem(pendingKey()) || '[]') as string[]).filter(
       (id) => !sent.has(id),
     );
-    if (remaining.length === 0) localStorage.removeItem(PENDING_KEY);
-    else localStorage.setItem(PENDING_KEY, JSON.stringify(remaining));
+    if (remaining.length === 0) localStorage.removeItem(pendingKey());
+    else localStorage.setItem(pendingKey(), JSON.stringify(remaining));
   } catch {
     // ignore
   }
@@ -157,11 +164,32 @@ export async function syncNow(localNotes: Note[]): Promise<{ summary: SyncSummar
   const pushable = localNotes.filter((n) => !isUnmodifiedSeedNote(n));
 
   // A fresh device with only untouched seeds and no tombstones has nothing to
-  // push — skip the call instead of failing on the server's 400.
+  // push - skip the call instead of failing on the server's 400.
   let pushed = 0;
   if (pushable.length > 0 || deletedIds.length > 0) {
-    const pushResult = await syncPush(device, pushable, deletedIds);
-    pushed = pushResult.pushed;
+    const MAX_BATCH_NOTES = 200;
+    const MAX_BATCH_BYTES = 3_000_000;
+    const batches: Note[][] = [];
+    let currentBatch: Note[] = [];
+    let currentBytes = 0;
+    for (const note of pushable) {
+      const approxBytes = JSON.stringify(note).length;
+      if (
+        currentBatch.length > 0 &&
+        (currentBatch.length >= MAX_BATCH_NOTES || currentBytes + approxBytes > MAX_BATCH_BYTES)
+      ) {
+        batches.push(currentBatch);
+        currentBatch = [];
+        currentBytes = 0;
+      }
+      currentBatch.push(note);
+      currentBytes += approxBytes;
+    }
+    if (currentBatch.length > 0 || batches.length === 0) batches.push(currentBatch);
+    for (let i = 0; i < batches.length; i += 1) {
+      const pushResult = await syncPush(device, batches[i], i === 0 ? deletedIds : []);
+      pushed += pushResult.pushed;
+    }
   }
 
   let cursor = getCursor();

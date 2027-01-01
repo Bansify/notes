@@ -8,11 +8,11 @@
 // Rules:
 //   * Last-write-wins per note on `updated_at` (server clock). A stale push
 //     never overwrites a newer server row, and a stale pull never resurrects
-//     a tombstone — `deleted = 1` rows sync like any other row until the
+//     a tombstone - `deleted = 1` rows sync like any other row until the
 //     retention purge removes them.
 //   * The cursor is the max `updated_at` seen. It is an ISO string, so it
 //     sorts lexicographically and survives JSON round-trips.
-//   * History is never synced — Notes has no history, only notes. Same
+//   * History is never synced - Notes has no history, only notes. Same
 //     "only what the product allows leaves the device" discipline as Browser.
 // =============================================================================
 
@@ -71,13 +71,19 @@ export async function syncPush(db, username, body) {
 
 export async function syncPull(db, username, since, limit) {
   const safeLimit = Math.min(Math.max(Number(limit) || 200, 1), 500);
-  const cursor = typeof since === 'string' && since ? since : '1970-01-01T00:00:00.000Z';
+  const rawSince = typeof since === 'string' && since ? since : '1970-01-01T00:00:00.000Z';
+  const sepIdx = rawSince.indexOf('|');
+  const sinceTs = sepIdx === -1 ? rawSince : rawSince.slice(0, sepIdx);
+  const sinceId = sepIdx === -1 ? '' : rawSince.slice(sepIdx + 1);
 
   const rows = await db.all(
-    `SELECT * FROM notes WHERE username = ? AND updated_at > ?
-     ORDER BY updated_at ASC LIMIT ?`,
+    `SELECT * FROM notes
+     WHERE username = ? AND (updated_at > ? OR (updated_at = ? AND id > ?))
+     ORDER BY updated_at ASC, id ASC LIMIT ?`,
     username,
-    cursor,
+    sinceTs,
+    sinceTs,
+    sinceId,
     safeLimit + 1,
   );
   const hasMore = rows.length > safeLimit;
@@ -89,7 +95,8 @@ export async function syncPull(db, username, since, limit) {
     if (row.deleted === 1) deletedIds.push(row.id);
     else notes.push(rowToNote(row));
   }
-  const nextCursor = page.length > 0 ? page[page.length - 1].updated_at : cursor;
+  const last = page[page.length - 1];
+  const nextCursor = last ? `${last.updated_at}|${last.id}` : rawSince;
   return { notes, deletedIds, cursor: nextCursor, hasMore };
 }
 
