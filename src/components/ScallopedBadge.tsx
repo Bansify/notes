@@ -21,7 +21,7 @@ export const ScallopedWatermark: React.FC<{ className?: string }> = ({
   <svg
     aria-hidden="true"
     viewBox="0 0 100 100"
-    className={`pointer-events-none absolute text-light-on-surface dark:text-dark-on-surface opacity-[0.045] ${className}`}
+    className={`pointer-events-none absolute text-light-on-surface dark:text-dark-on-surface opacity-[0.045] scallop-drift ${className}`}
   >
     <path fill="currentColor" d={SCALLOP_PATH} />
   </svg>

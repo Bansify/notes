@@ -1,6 +1,8 @@
 import React from 'react';
+import { motion } from 'motion/react';
 import { User } from 'lucide-react';
 import { ScallopedBadge } from './ScallopedBadge';
+import { SPRING_BOUNCY } from '../motion';
 import type { AccountUser } from '../services/oauth';
 import type { SyncState } from '../types';
 
@@ -44,17 +46,19 @@ export const AccountAvatarButton: React.FC<AccountAvatarButtonProps> = ({
       : `${account.email || account.username} · ${syncState}`;
 
   return (
-    <button
+    <motion.button
       type="button"
+      whileTap={{ scale: 0.9 }}
+      transition={SPRING_BOUNCY}
       onClick={(event) => onOpen(event.currentTarget)}
-      className={`relative inline-flex shrink-0 items-center justify-center rounded-full transition-opacity hover:opacity-90 cursor-pointer ${outerSize}`}
+      className={`scallop-btn relative inline-flex shrink-0 items-center justify-center rounded-full cursor-pointer ${outerSize}`}
       aria-label={label}
       aria-haspopup="dialog"
       title={title}
     >
-      <ScallopedBadge className="absolute inset-0 w-full h-full text-light-surface-container-high dark:text-dark-surface-container-high" />
+      <ScallopedBadge className="scallop-bg absolute inset-0 w-full h-full text-light-surface-container-high dark:text-dark-surface-container-high" />
       <span
-        className={`relative z-10 ${innerSize} flex items-center justify-center overflow-hidden rounded-full bg-light-primary-container dark:bg-dark-primary-container font-bold tracking-tight text-white`}
+        className={`relative z-10 ${innerSize} flex items-center justify-center overflow-hidden rounded-full bg-light-primary-container dark:bg-dark-primary-container font-bold tracking-tight text-white shadow-xs`}
       >
         {account?.picture ? (
           <img
@@ -70,19 +74,23 @@ export const AccountAvatarButton: React.FC<AccountAvatarButtonProps> = ({
         )}
       </span>
       {account && (
-        <span
+        <motion.span
+          key={syncState}
+          initial={{ scale: 0.4 }}
+          animate={{ scale: 1 }}
+          transition={SPRING_BOUNCY}
           aria-hidden="true"
           className={`absolute z-20 bottom-0.5 right-0.5 h-2.5 w-2.5 rounded-full border-2 border-light-surface dark:border-dark-surface ${
             syncState === 'synced'
               ? 'bg-emerald-500 dark:bg-card-mint'
               : syncState === 'syncing'
-                ? 'bg-sky-500 dark:bg-card-blue'
+                ? 'bg-sky-500 dark:bg-card-blue animate-pulse'
                 : syncState === 'offline'
                   ? 'bg-amber-500 dark:bg-card-peach'
                   : 'bg-rose-500 dark:bg-card-rose'
           }`}
         />
       )}
-    </button>
+    </motion.button>
   );
 };

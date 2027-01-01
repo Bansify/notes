@@ -9,6 +9,7 @@
 // =============================================================================
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence } from 'motion/react';
 import type { AccountSummary, SessionInfo } from '../services/notesApi';
 import type { AccountUser } from '../services/oauth';
 import {
@@ -180,39 +181,43 @@ export const AccountSheet: React.FC<AccountSheetProps> = ({
     updateAccountWidget(payload.state, payload.opts);
   }, [isOpen, canUseWidget, fallbackReason, accounts, theme, activeId, authuser, accountUrl]);
 
-  if (!isOpen) return null;
-  if (canUseWidget && !fallbackReason) return null;
+  const showFallback = isOpen && (!canUseWidget || Boolean(fallbackReason));
 
   return (
-    <AccountSheetFallback
-      account={account}
-      accounts={accounts}
-      activeId={activeId}
-      accountsWebOrigin={accountsWebOrigin || DEFAULT_ACCOUNTS_ORIGIN}
-      accountUrl={accountUrl}
-      addAccountUrl={addAccountUrl}
-      anchorEl={safeAnchor}
-      theme={theme}
-      widgetUnavailable={Boolean(account && fallbackReason)}
-      onClose={onClose}
-      onSignIn={onSignIn}
-      onSwitch={(target) => {
-        onClose();
-        void onSwitchAccount(target);
-      }}
-      onSignOutSlot={(slotId) => {
-        onClose();
-        void onSignOutSlot(slotId);
-      }}
-      onSignOutAll={() => {
-        onClose();
-        void onSignOutAll();
-      }}
-      onToggleTheme={onToggleTheme}
-      onOpenSettings={() => {
-        onClose();
-        onOpenSettings();
-      }}
-    />
+    <AnimatePresence>
+      {showFallback && (
+        <AccountSheetFallback
+          key="account-sheet-fallback"
+          account={account}
+          accounts={accounts}
+          activeId={activeId}
+          accountsWebOrigin={accountsWebOrigin || DEFAULT_ACCOUNTS_ORIGIN}
+          accountUrl={accountUrl}
+          addAccountUrl={addAccountUrl}
+          anchorEl={safeAnchor}
+          theme={theme}
+          widgetUnavailable={Boolean(account && fallbackReason)}
+          onClose={onClose}
+          onSignIn={onSignIn}
+          onSwitch={(target) => {
+            onClose();
+            void onSwitchAccount(target);
+          }}
+          onSignOutSlot={(slotId) => {
+            onClose();
+            void onSignOutSlot(slotId);
+          }}
+          onSignOutAll={() => {
+            onClose();
+            void onSignOutAll();
+          }}
+          onToggleTheme={onToggleTheme}
+          onOpenSettings={() => {
+            onClose();
+            onOpenSettings();
+          }}
+        />
+      )}
+    </AnimatePresence>
   );
 };

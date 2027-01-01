@@ -1,27 +1,32 @@
 // =============================================================================
-// In-app Bansify Account sheet.
+// In-app Bansify Account sheet with Material 3 Expressive spring transitions.
 //
-// Mirrors Bansify Mail's `AccountSheetFallback` and the shared Accounts widget
-// (`accounts.bansify.com/widget/account-menu.js`):
-//   - shown when signed in only if the shared Accounts widget cannot load
-//     (offline, blocked script host, local dev preview)
-//   - shown directly when signed out so users can sign in with Bansify Account
-//     or access Notes settings and theme without leaving local-only mode.
+// Desktop (`sm+`): OneGoogle-style anchored popover scaling smoothly from its
+// trigger corner. Mobile (`< sm`): Drag-to-dismiss M3 bottom sheet with spring
+// glide. Mirrors Bansify Mail's `AccountSheetFallback` and shared Accounts widget.
 // =============================================================================
 
 import React, { useEffect, useMemo, useRef } from 'react';
+import { motion, type PanInfo } from 'motion/react';
 import {
   Check,
   ExternalLink,
   LogIn,
   LogOut,
-  Moon,
   Plus,
   Settings,
-  Sun,
   User,
   X,
 } from 'lucide-react';
+import {
+  AnimatedThemeIcon,
+  BACKDROP_TRANSITION,
+  M3_EMPHASIZED_DECEL,
+  SPRING_GENTLE,
+  SPRING_SNAPPY,
+  spawnRipple,
+  staggerDelay,
+} from '../motion';
 import type { AccountSummary } from '../services/notesApi';
 import type { AccountUser } from '../services/oauth';
 
@@ -114,7 +119,6 @@ export const AccountSheetFallback: React.FC<AccountSheetFallbackProps> = ({
     };
   }, []);
 
-  // Build ordered list (active account first, matching the universal widget).
   const displayAccounts = useMemo<AccountSummary[]>(() => {
     if (!account) return [];
     const list: AccountSummary[] =
@@ -144,14 +148,24 @@ export const AccountSheetFallback: React.FC<AccountSheetFallbackProps> = ({
     return list;
   }, [account, accounts, activeId, accountUrl]);
 
-  // Anchor desktop popover cleanly to whichever button opened it (top-right
-  // avatar OR bottom-left sidebar account card).
-  const desktopStyle = useMemo<React.CSSProperties | undefined>(() => {
-    if (typeof window === 'undefined' || window.innerWidth < 640 || !anchorEl || !anchorEl.isConnected) {
-      return undefined;
+  const isDesktopViewport = typeof window !== 'undefined' && window.innerWidth >= 640;
+
+  const anchorMeta = useMemo<{
+    style?: React.CSSProperties;
+    origin: string;
+    initialY: number;
+  }>(() => {
+    if (!isDesktopViewport || !anchorEl || !anchorEl.isConnected) {
+      return {
+        style: undefined,
+        origin: isDesktopViewport ? 'center center' : 'bottom center',
+        initialY: isDesktopViewport ? 12 : 48,
+      };
     }
     const rect = anchorEl.getBoundingClientRect();
-    if (rect.width === 0 && rect.height === 0) return undefined;
+    if (rect.width === 0 && rect.height === 0) {
+      return { style: undefined, origin: 'center center', initialY: 12 };
+    }
     const width = 372;
     const margin = 12;
     const vw = window.innerWidth;
@@ -170,11 +184,16 @@ export const AccountSheetFallback: React.FC<AccountSheetFallbackProps> = ({
     } else {
       style.top = Math.max(margin, rect.bottom + 8);
     }
-    return style;
-  }, [anchorEl]);
+    return {
+      style,
+      origin: `${fromBottom ? 'bottom' : 'top'} ${fromLeft ? 'left' : 'right'}`,
+      initialY: fromBottom ? 10 : -10,
+    };
+  }, [anchorEl, isDesktopViewport]);
 
   const origin = (accountsWebOrigin || 'https://accounts.bansify.com').replace(/\/+$/, '');
   const hasMultiple = displayAccounts.length > 1;
+  const isDark = theme === 'dark';
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape') {
@@ -183,34 +202,76 @@ export const AccountSheetFallback: React.FC<AccountSheetFallbackProps> = ({
     }
   };
 
+  const handleSheetDragEnd = (_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
+    if (info.offset.y > 90 || info.velocity.y > 420) {
+      onClose();
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex select-none items-end justify-center bg-black/50 sm:bg-black/20">
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={BACKDROP_TRANSITION}
+      className="fixed inset-0 z-50 flex select-none items-end justify-center bg-black/50 sm:bg-black/20 sm:backdrop-blur-[1px]"
+    >
       <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
-      <div
+      <motion.div
         ref={dialogRef}
         tabIndex={-1}
         onKeyDown={onKeyDown}
         role="dialog"
         aria-modal="true"
         aria-label="Bansify Accounts menu"
-        style={desktopStyle}
-        className={`relative z-10 w-full max-h-[88dvh] overflow-y-auto overscroll-contain rounded-t-[28px] sm:rounded-[28px] bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/60 dark:border-dark-outline-variant/60 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl outline-none animate-fade-in ${
-          desktopStyle ? '' : 'sm:max-w-[372px] sm:my-auto'
+        drag={isDesktopViewport ? false : 'y'}
+        dragConstraints={{ top: 0, bottom: 0 }}
+        dragElastic={{ top: 0.04, bottom: 0.45 }}
+        onDragEnd={isDesktopViewport ? undefined : handleSheetDragEnd}
+        initial={
+          isDesktopViewport
+            ? { opacity: 0, scale: 0.92, y: anchorMeta.initialY }
+            : { opacity: 0.6, y: '100%' }
+        }
+        animate={
+          isDesktopViewport
+            ? { opacity: 1, scale: 1, y: 0 }
+            : { opacity: 1, y: 0 }
+        }
+        exit={
+          isDesktopViewport
+            ? { opacity: 0, scale: 0.94, y: anchorMeta.initialY * 0.6, transition: { duration: 0.14 } }
+            : { opacity: 0, y: '100%', transition: { duration: 0.22, ease: [0.3, 0, 0.8, 0.15] } }
+        }
+        transition={isDesktopViewport ? SPRING_SNAPPY : SPRING_GENTLE}
+        style={{
+          ...anchorMeta.style,
+          transformOrigin: anchorMeta.origin,
+        }}
+        className={`relative z-10 w-full max-h-[88dvh] overflow-y-auto overscroll-contain rounded-t-[28px] sm:rounded-[28px] bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/60 dark:border-dark-outline-variant/60 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl outline-none ${
+          anchorMeta.style ? '' : 'sm:max-w-[372px] sm:my-auto'
         }`}
       >
+        {/* Mobile M3 drag handle pill */}
+        <div className="sm:hidden flex justify-center pb-2.5 -mt-1" aria-hidden="true">
+          <span className="h-1 w-9 rounded-full bg-light-outline-variant dark:bg-dark-outline-variant" />
+        </div>
+
         {/* Header */}
         <div className="flex items-center justify-between gap-2 px-1 pb-3">
           <h2 className="text-[15px] font-semibold text-light-on-surface dark:text-dark-on-surface">
             Bansify Accounts
           </h2>
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.88 }}
+            transition={SPRING_SNAPPY}
             onClick={onClose}
             aria-label="Close account menu"
             className="inline-flex h-8 w-8 items-center justify-center rounded-full text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition-colors cursor-pointer"
           >
             <X className="h-4 w-4" strokeWidth={2} />
-          </button>
+          </motion.button>
         </div>
 
         {account && widgetUnavailable && (
@@ -229,12 +290,20 @@ export const AccountSheetFallback: React.FC<AccountSheetFallbackProps> = ({
                   (account.username !== undefined && entry.username === account.username);
                 const radius = rowRadius(idx, displayAccounts.length);
                 return (
-                  <li
+                  <motion.li
                     key={entry.id}
-                    className={`flex items-center gap-1.5 bg-light-surface-container-lowest dark:bg-dark-surface-container px-2.5 py-1.5 transition-colors hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high ${radius}`}
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{
+                      duration: 0.22,
+                      delay: staggerDelay(idx, 0.03, 6),
+                      ease: M3_EMPHASIZED_DECEL,
+                    }}
+                    className={`m3-ripple flex items-center gap-1.5 bg-light-surface-container-lowest dark:bg-dark-surface-container px-2.5 py-1.5 transition-colors hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high ${radius}`}
                   >
                     <button
                       type="button"
+                      onPointerDown={spawnRipple}
                       onClick={() => (isActive ? onClose() : onSwitch(entry))}
                       aria-current={isActive ? 'true' : undefined}
                       className="flex min-h-[48px] min-w-0 flex-1 items-center gap-3 text-left cursor-pointer"
@@ -270,16 +339,17 @@ export const AccountSheetFallback: React.FC<AccountSheetFallbackProps> = ({
                         />
                       )}
                     </button>
-                    <button
+                    <motion.button
                       type="button"
+                      whileTap={{ scale: 0.86 }}
                       onClick={() => onSignOutSlot(entry.id)}
                       aria-label={`Sign out of ${entry.email}`}
                       title={`Sign out of ${entry.email}`}
                       className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-highest hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors cursor-pointer"
                     >
                       <LogOut className="h-4 w-4" strokeWidth={1.9} />
-                    </button>
-                  </li>
+                    </motion.button>
+                  </motion.li>
                 );
               })}
             </ul>
@@ -290,7 +360,8 @@ export const AccountSheetFallback: React.FC<AccountSheetFallbackProps> = ({
                 href={accountUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex min-h-[44px] items-center justify-between gap-3 rounded-full border border-light-outline-variant/80 dark:border-dark-outline-variant/80 bg-light-surface-container-lowest dark:bg-dark-surface-container px-4 text-[13px] font-semibold text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors"
+                onPointerDown={spawnRipple}
+                className="m3-ripple flex min-h-[44px] items-center justify-between gap-3 rounded-full border border-light-outline-variant/80 dark:border-dark-outline-variant/80 bg-light-surface-container-lowest dark:bg-dark-surface-container px-4 text-[13px] font-semibold text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high active:scale-[0.985] transition-all"
               >
                 <span>Manage your Bansify Account</span>
                 <ExternalLink className="h-3.5 w-3.5 text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0" />
@@ -298,7 +369,8 @@ export const AccountSheetFallback: React.FC<AccountSheetFallbackProps> = ({
 
               <a
                 href={addAccountUrl}
-                className="flex min-h-[44px] items-center gap-3 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container px-3 text-[13px] font-semibold text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors"
+                onPointerDown={spawnRipple}
+                className="m3-ripple flex min-h-[44px] items-center gap-3 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container px-3 text-[13px] font-semibold text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high active:scale-[0.985] transition-all"
               >
                 <span className="flex h-7 w-7 items-center justify-center rounded-full border border-dashed border-light-outline dark:border-dark-outline text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
                   <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
@@ -323,23 +395,27 @@ export const AccountSheetFallback: React.FC<AccountSheetFallbackProps> = ({
               </div>
             </div>
 
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.97 }}
+              transition={SPRING_SNAPPY}
+              onPointerDown={spawnRipple}
               onClick={() => {
                 onClose();
                 onSignIn();
               }}
-              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-light-primary-container dark:bg-dark-primary-container px-4 text-[13px] font-semibold text-white hover:opacity-95 transition-opacity cursor-pointer"
+              className="m3-ripple flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-light-primary-container dark:bg-dark-primary-container px-4 text-[13px] font-semibold text-white hover:opacity-95 shadow-sm transition-opacity cursor-pointer"
             >
               <LogIn className="h-4 w-4" strokeWidth={2} />
               <span>Sign in with Bansify Account</span>
-            </button>
+            </motion.button>
 
             <a
               href={origin}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex min-h-[42px] items-center justify-between gap-2 rounded-full border border-light-outline-variant/80 dark:border-dark-outline-variant/80 bg-light-surface-container-lowest dark:bg-dark-surface-container px-4 text-[13px] font-medium text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors"
+              onPointerDown={spawnRipple}
+              className="m3-ripple flex min-h-[42px] items-center justify-between gap-2 rounded-full border border-light-outline-variant/80 dark:border-dark-outline-variant/80 bg-light-surface-container-lowest dark:bg-dark-surface-container px-4 text-[13px] font-medium text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high active:scale-[0.985] transition-all"
             >
               <span>Manage your Bansify Account</span>
               <ExternalLink className="h-3.5 w-3.5 text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0" />
@@ -351,36 +427,44 @@ export const AccountSheetFallback: React.FC<AccountSheetFallbackProps> = ({
         <div className="mt-3 flex flex-col gap-[2px]">
           <button
             type="button"
+            onPointerDown={spawnRipple}
             onClick={onOpenSettings}
-            className="flex min-h-[44px] w-full items-center gap-3 rounded-t-[18px] rounded-b-[4px] bg-light-surface-container-lowest dark:bg-dark-surface-container px-3.5 text-[13px] font-medium text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors cursor-pointer"
+            className="m3-ripple flex min-h-[44px] w-full items-center gap-3 rounded-t-[18px] rounded-b-[4px] bg-light-surface-container-lowest dark:bg-dark-surface-container px-3.5 text-[13px] font-medium text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high active:scale-[0.99] transition-all cursor-pointer"
           >
-            <Settings className="h-4 w-4 text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0" strokeWidth={1.9} />
+            <Settings
+              className="h-4 w-4 text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0"
+              strokeWidth={1.9}
+            />
             <span>Notes settings</span>
           </button>
           <button
             type="button"
+            onPointerDown={spawnRipple}
             onClick={onToggleTheme}
-            className="flex min-h-[44px] w-full items-center gap-3 rounded-t-[4px] rounded-b-[18px] bg-light-surface-container-lowest dark:bg-dark-surface-container px-3.5 text-[13px] font-medium text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors cursor-pointer"
+            className="m3-ripple flex min-h-[44px] w-full items-center gap-3 rounded-t-[4px] rounded-b-[18px] bg-light-surface-container-lowest dark:bg-dark-surface-container px-3.5 text-[13px] font-medium text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high active:scale-[0.99] transition-all cursor-pointer"
           >
-            {theme === 'dark' ? (
-              <Sun className="h-4 w-4 text-card-peach shrink-0" strokeWidth={1.9} />
-            ) : (
-              <Moon className="h-4 w-4 text-light-primary shrink-0" strokeWidth={1.9} />
-            )}
-            <span>Switch to {theme === 'dark' ? 'light' : 'dark'} theme</span>
+            <AnimatedThemeIcon
+              isDark={isDark}
+              className="h-4 w-4 shrink-0"
+              sunClassName="text-card-peach"
+              moonClassName="text-light-primary"
+            />
+            <span>Switch to {isDark ? 'light' : 'dark'} theme</span>
           </button>
         </div>
 
         {/* Sign out all (when signed in with multiple accounts) */}
         {account && hasMultiple && (
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.97 }}
+            onPointerDown={spawnRipple}
             onClick={onSignOutAll}
-            className="mt-2.5 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full bg-light-error-container/60 dark:bg-dark-error-container/40 px-4 text-[13px] font-semibold text-light-error dark:text-dark-error hover:opacity-90 transition-opacity cursor-pointer"
+            className="m3-ripple mt-2.5 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full bg-light-error-container/60 dark:bg-dark-error-container/40 px-4 text-[13px] font-semibold text-light-error dark:text-dark-error hover:opacity-90 transition-opacity cursor-pointer"
           >
             <LogOut className="h-4 w-4" strokeWidth={1.9} />
             <span>Sign out of all accounts</span>
-          </button>
+          </motion.button>
         )}
 
         {/* Footer links (matches shared Accounts widget footer) */}
@@ -403,7 +487,7 @@ export const AccountSheetFallback: React.FC<AccountSheetFallbackProps> = ({
             Terms of Service
           </a>
         </footer>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 };
