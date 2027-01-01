@@ -160,7 +160,7 @@ const INSERT_SQL = `INSERT INTO notes (
     checklist_title, checklist_json, body, callouts_json, tags_json,
     attachments_json, voice_memos_json, updated_at, created_at
   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  ON CONFLICT(id) DO UPDATE SET
+  ON CONFLICT(username, id) DO UPDATE SET
     title = excluded.title, category = excluded.category, color = excluded.color,
     icon = excluded.icon, pinned = excluded.pinned, archived = excluded.archived,
     trashed = excluded.trashed, locked = excluded.locked,

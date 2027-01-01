@@ -13,7 +13,7 @@ import { MAX_AUTHUSER } from './authuser.js';
 
 const UPSTREAM_TIMEOUT_MS = 5000;
 const ACCOUNTS_MISSING = 'accounts_unavailable';
-const SLOT_ID_RE = /^[a-f]$/;
+const SLOT_ID_RE = /^[a-e]$/;
 
 function parseSwitchRequest(body) {
   if (!body || typeof body !== 'object') {

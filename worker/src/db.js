@@ -40,7 +40,7 @@ export const SCHEMA_STATEMENTS = [
     updated_at      TEXT NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS notes (
-    id                  TEXT PRIMARY KEY,
+    id                  TEXT NOT NULL,
     username            TEXT NOT NULL,
     title               TEXT NOT NULL DEFAULT '',
     category            TEXT NOT NULL DEFAULT 'Product',
@@ -59,7 +59,8 @@ export const SCHEMA_STATEMENTS = [
     voice_memos_json    TEXT NOT NULL DEFAULT '[]',
     deleted             INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)),
     updated_at          TEXT NOT NULL,
-    created_at          TEXT NOT NULL
+    created_at          TEXT NOT NULL,
+    PRIMARY KEY (username, id)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_notes_user_updated
      ON notes (username, updated_at DESC)`,
@@ -84,6 +85,76 @@ const initializedDbs = new WeakMap();
  * event of one failing remotely, the logs show exactly which one - and the
  * rest still apply. Same statements as Mail and as worker/schema.sql.
  */
+/**
+ * Notes used to be keyed by `id` alone, so two accounts that both started from
+ * the demo seed collided on the same ids and one overwrote the other.
+ *
+ * This upgrade is non-destructive and idempotent:
+ *   1. read the stored CREATE TABLE text and look for the composite key
+ *   2. build `notes_v2` with PRIMARY KEY (username, id)
+ *   3. copy every row with INSERT OR IGNORE
+ *   4. compare row counts, and abort without touching the old table on a mismatch
+ *   5. drop and rename, then recreate the indexes
+ *
+ * Take a `wrangler d1 export` backup before running this against production.
+ */
+const NOTES_COLUMNS = `id, username, title, category, color, icon, pinned, archived, trashed, locked,
+    checklist_title, checklist_json, body, callouts_json, tags_json,
+    attachments_json, voice_memos_json, deleted, updated_at, created_at`;
+
+const NOTES_INDEXES = [
+  'CREATE INDEX IF NOT EXISTS idx_notes_user_updated ON notes (username, updated_at DESC)',
+  'CREATE INDEX IF NOT EXISTS idx_notes_user_state ON notes (username, trashed, archived, pinned, updated_at DESC)',
+  'CREATE INDEX IF NOT EXISTS idx_notes_user_category ON notes (username, category, updated_at DESC)',
+];
+
+async function migrateNotesPrimaryKey(d1) {
+  const row = await d1
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'notes'")
+    .first();
+  const stored = typeof row?.sql === 'string' ? row.sql : '';
+  if (!stored || /PRIMARY KEY\s*\(\s*username\s*,\s*id\s*\)/i.test(stored)) return;
+
+  await d1.prepare(`CREATE TABLE IF NOT EXISTS notes_v2 (
+    id                  TEXT NOT NULL,
+    username            TEXT NOT NULL,
+    title               TEXT NOT NULL DEFAULT '',
+    category            TEXT NOT NULL DEFAULT 'Product',
+    color               TEXT NOT NULL DEFAULT 'surface',
+    icon                TEXT NOT NULL DEFAULT 'note',
+    pinned              INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+    archived            INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+    trashed             INTEGER NOT NULL DEFAULT 0 CHECK (trashed IN (0, 1)),
+    locked              INTEGER NOT NULL DEFAULT 0 CHECK (locked IN (0, 1)),
+    checklist_title     TEXT,
+    checklist_json      TEXT NOT NULL DEFAULT '[]',
+    body                TEXT NOT NULL DEFAULT '',
+    callouts_json       TEXT NOT NULL DEFAULT '[]',
+    tags_json           TEXT NOT NULL DEFAULT '[]',
+    attachments_json    TEXT NOT NULL DEFAULT '[]',
+    voice_memos_json    TEXT NOT NULL DEFAULT '[]',
+    deleted             INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)),
+    updated_at          TEXT NOT NULL,
+    created_at          TEXT NOT NULL,
+    PRIMARY KEY (username, id)
+  )`).run();
+
+  await d1.prepare(`INSERT OR IGNORE INTO notes_v2 (${NOTES_COLUMNS}) SELECT ${NOTES_COLUMNS} FROM notes`).run();
+
+  const before = await d1.prepare('SELECT COUNT(*) AS n FROM notes').first();
+  const after = await d1.prepare('SELECT COUNT(*) AS n FROM notes_v2').first();
+  if (Number(after?.n ?? 0) < Number(before?.n ?? 0)) {
+    // Leave the original table untouched: a partial copy is worse than the old key.
+    await d1.prepare('DROP TABLE IF EXISTS notes_v2').run();
+    throw new HttpError(503, 'db_unavailable', 'Notes upgrade could not copy every row. Nothing was changed.');
+  }
+
+  await d1.prepare('DROP TABLE notes').run();
+  await d1.prepare('ALTER TABLE notes_v2 RENAME TO notes').run();
+  for (const sql of NOTES_INDEXES) await d1.prepare(sql).run();
+  console.log('notes_primary_key_migrated', { rows: Number(after?.n ?? 0) });
+}
+
 export async function ensureSchema(d1) {
   let pending = initializedDbs.get(d1);
   if (!pending) {
@@ -100,6 +171,7 @@ export async function ensureSchema(d1) {
           throw new HttpError(503, 'db_unavailable', 'Notes database is not ready. Please try again.');
         }
       }
+      await migrateNotesPrimaryKey(d1);
     })();
     const wrapped = created.catch((err) => {
       // Do not remember a failure: the next request retries.

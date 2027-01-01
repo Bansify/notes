@@ -27,14 +27,29 @@ import { isUnmodifiedSeedNote } from '../types';
 const DEVICE_KEY = 'bansify_notes_device_v1';
 const CURSOR_KEY = 'bansify_notes_sync_cursor_v1';
 const PENDING_KEY = 'bansify_notes_pending_v1';
+
+/**
+ * Both keys are namespaced by the signed-in username.
+ *
+ * They used to be global, so account 1 read account 0's cursor (and skipped
+ * older notes), and deletes queued while account A was active were flushed while
+ * account B was on screen, resurrecting A's deleted notes.
+ */
+let syncScope = 'anonymous';
+
+export function setSyncScope(username: string | null | undefined): void {
+  const clean = String(username ?? '').trim().toLowerCase();
+  syncScope = clean || 'anonymous';
+}
+
+export function getSyncScope(): string {
+  return syncScope;
+}
+
+const cursorKey = () => `${CURSOR_KEY}:${syncScope}`;
+const pendingKey = () => `${PENDING_KEY}:${syncScope}`;
 const EPOCH = '1970-01-01T00:00:00.000Z';
 
-let activeScope = 'anon';
-export function setSyncScope(username?: string | null): void {
-  activeScope = username && username.trim() ? username.trim().toLowerCase() : 'anon';
-}
-const cursorKey = () => `${CURSOR_KEY}:${activeScope}`;
-const pendingKey = () => `${PENDING_KEY}:${activeScope}`;
 
 export interface SyncSummary {
   pushed: number;
@@ -46,6 +61,11 @@ export interface SyncSummary {
 export interface MergePlan {
   toUpsert: Note[];
   toDelete: string[];
+  /**
+   * When the plan was built, in epoch milliseconds. A note edited after this
+   * was changed while the request was in flight, so it must not be overwritten.
+   */
+  snapshotAt?: number;
 }
 
 /**
@@ -67,7 +87,7 @@ export function planMerge(localNotes: Note[], pulledNotes: Note[], pulledDeleted
   for (const id of pulledDeletedIds) {
     if (localById.has(id)) toDelete.push(id);
   }
-  return { toUpsert, toDelete };
+  return { toUpsert, toDelete, snapshotAt: Date.now() };
 }
 
 export function getDevice(): SyncDevice {
@@ -223,7 +243,23 @@ export async function syncNow(localNotes: Note[]): Promise<{ summary: SyncSummar
 /** Applies a merge plan to a notes array (pure, returns a new array). */
 export function applyPlan(localNotes: Note[], plan: MergePlan): Note[] {
   const byId = new Map(localNotes.map((n) => [n.id, n]));
-  for (const note of plan.toUpsert) byId.set(note.id, note);
-  for (const id of plan.toDelete) byId.delete(id);
+
+  for (const note of plan.toUpsert) {
+    const existing = byId.get(note.id);
+    // The person kept typing while the pull was in flight: their note is newer
+    // than the one the plan decided to write, so the plan loses.
+    if (existing && (existing.updatedTimestamp || 0) > (note.updatedTimestamp || 0)) continue;
+    byId.set(note.id, note);
+  }
+
+  const snapshotAt = plan.snapshotAt ?? 0;
+  for (const id of plan.toDelete) {
+    const existing = byId.get(id);
+    // Same rule for tombstones: a note edited after the plan was built is not
+    // the note the server saw deleted.
+    if (existing && snapshotAt > 0 && (existing.updatedTimestamp || 0) > snapshotAt) continue;
+    byId.delete(id);
+  }
+
   return [...byId.values()].sort((a, b) => (b.updatedTimestamp || 0) - (a.updatedTimestamp || 0));
 }
